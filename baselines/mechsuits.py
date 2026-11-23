@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 1 (shared by Anshul, Teo, and Harshit). Teo wrote this first full version;
+# the team still needs to review it and agree who owns which part.
 """Agent MechSuits baseline (Luo et al., 2026), reimplemented on our harness.
 
 What we follow from the paper

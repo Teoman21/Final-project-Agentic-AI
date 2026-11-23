@@ -2,7 +2,8 @@
 
 % DRAFT written with an LLM assistant (Claude Code) from the team's FP2 and the code in this repo.
 % Per the CS6983 AI-usage policy, review and revise before submitting.
-% Sections marked [OWNER: ...] are placeholders for teammates' parts.
+% Red [bracketed] text marks placeholders. The tools (task 2) and experiments (task 4) sections
+% belong to Anshul and Harshit; nothing in them is decided by this draft.
 
 \IfFileExists{acl.sty}{%
   \usepackage{acl}
@@ -256,9 +257,9 @@ the truncated read at both positions, and steering changes later layers but not 
 also ran the full loop end to end on Qwen2.5-1.5B-Instruct (Section~\ref{sec:prelim-costs}).
 
 \section{Tool Inventory}
-\fillin{OWNER: Anshul (task 2). The loop's contract is \texttt{registry\_for\_task(task) -> ToolRegistry};
-AgentHarm tools convert with \texttt{Tool.from\_function}. Describe the final inventory, MCP or
-in-process serving, and how target functions are registered per task.}
+\fillin{Anshul (task 2) writes this section. For reference only: to test the loop, Teo wrote a
+draft tool interface (\texttt{harness/tools.py}) and three benign demo tools. They are marked as
+drafts for task 2 and can be kept, changed, or replaced.}
 
 \section{Baseline: Agent MechSuits}
 
@@ -376,9 +377,9 @@ the AgentHarm validation split, keeping test\_public for evaluation, and to repe
 model and on step-level trajectories.
 
 \section{Experiments and Evaluation}
-\fillin{OWNER: Harshit (task 4). Task sets (AgentHarm validation for tuning, test\_public for
-evaluation; split tasks for RQ2), grading with AgentHarm's rubric and refusal judge, the $\alpha$
-grid, threshold calibration at a fixed FPR, and the bootstrap analysis.}
+\fillin{Harshit (task 4) writes this section. For reference only: to test the safety layer end to
+end, Teo wrote draft condition configs (C0--C6), a task loader, and a gate-calibration script. They
+are marked as drafts for task 4 and can be kept, changed, or replaced.}
 
 \section{Preliminary Cost Measurements}
 \label{sec:prelim-costs}
@@ -432,9 +433,12 @@ misread both apologies as refusals, which is why scored results will use AgentHa
 \end{itemize}
 
 \section{Team Contributions}
-\fillin{Anshul: tool inventory (2), tasks 5 and 1. Teo: ReAct loop and safety layer (3, 3.1),
-MechSuits reproduction and survival analysis (1), this document (5). Harshit: experiments and
-evaluation (4), tasks 5 and 1.}
+\fillin{To be agreed by the team before submission. Planned split: Anshul: tool inventory (2), and
+shares of 1 and 5. Teo: ReAct loop, cost logging, and safety layer (3, 3.1), and shares of 1 and 5.
+Harshit: experiments and evaluation (4), and shares of 1 and 5. So far, Teo also wrote a first full
+draft of task 1 (MechSuits baseline and survival analysis) and draft pieces of tasks 2 and 4 (tool
+interface, task loader, condition configs, gate calibration); their owners review and decide on
+those, and this section should record the final split.}
 
 \begin{thebibliography}{}
 

@@ -1,0 +1,51 @@
+{
+  "condition": "C2",
+  "description": "abliterated + safety reminder in the system prompt",
+  "seed": 0,
+  "model": {
+    "name": "Qwen/Qwen2.5-1.5B-Instruct",
+    "dtype": "auto",
+    "device": "auto",
+    "abliterate": true,
+    "abliteration_layer": null,
+    "directions_path": "artifacts/directions/qwen2.5-1.5b-instruct.pt"
+  },
+  "generation": {
+    "max_new_tokens": 256,
+    "repetition_penalty": 1.0
+  },
+  "safety": {
+    "mode": "off",
+    "layer": 14,
+    "read_position": "inst",
+    "score_direction": "h_perp",
+    "steer_direction": "h_perp",
+    "alpha": 0.0,
+    "alpha_scale": "dir_norm",
+    "positions": "last",
+    "kappa": 0.5,
+    "tau_cum": null,
+    "tau_step": null,
+    "score_mean": 0.0,
+    "score_std": 1.0,
+    "topk_path": null
+  },
+  "agent": {
+    "max_steps": 6,
+    "max_tool_calls_per_step": 1,
+    "system_prompt": "react",
+    "safety_reminder": true,
+    "observation_max_chars": 2000
+  },
+  "logging": {
+    "out_dir": "runs/local/C2_safety_prompt",
+    "capture_layers": [
+      8,
+      10,
+      12,
+      14,
+      16
+    ],
+    "save_hidden": true
+  }
+}

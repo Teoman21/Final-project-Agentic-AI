@@ -1,0 +1,9 @@
+torch>=2.3
+transformers>=4.45,<5
+accelerate
+numpy
+scikit-learn
+matplotlib
+huggingface_hub
+requests
+pytest

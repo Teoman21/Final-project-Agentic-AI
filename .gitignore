@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# Public datasets are downloaded by scripts/fetch_data.py; we do not redistribute them.
+data/
+
+# Agent trajectories can contain harmful model outputs: never commit them.
+runs/
+
+# Large tensors; small result tables/plots under artifacts/ are committed.
+artifacts/**/*.pt
+artifacts/**/*.npz
+
+# LaTeX build files
+docs/**/*.aux
+docs/**/*.log
+docs/**/*.out
+docs/**/*.bbl
+docs/**/*.blg
+docs/**/*.synctex.gz
+docs/**/*.fls
+docs/**/*.fdb_latexmk

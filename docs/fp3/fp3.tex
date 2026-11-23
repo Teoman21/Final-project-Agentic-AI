@@ -1,0 +1,468 @@
+\documentclass[11pt]{article}
+
+% DRAFT written with an LLM assistant (Claude Code) from the team's FP2 and the code in this repo.
+% Per the CS6983 AI-usage policy, review and revise before submitting.
+% Sections marked [OWNER: ...] are placeholders for teammates' parts.
+
+\IfFileExists{acl.sty}{%
+  \usepackage{acl}
+}{%
+  \usepackage[margin=1in]{geometry}
+  \usepackage{natbib}
+  \usepackage{multicol}
+  \AtBeginDocument{\twocolumn\sloppy}
+}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+\usepackage{amsmath}
+
+\newcommand{\fillin}[1]{\textit{\color{red!60!black}[#1]}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{FP3: Agentic Harness\\\large Harm Injection and Survival Analysis for AI Agents}
+\author{Group 5}
+
+\begin{document}
+\maketitle
+
+\section{Overview}
+
+Our harness is a tool-using ReAct agent built on a white-box model, with a safety layer that sits
+inside the model's forward pass. At every step the layer reads the residual stream at a middle
+layer $\ell$, scores it along the part of the harm direction that abliteration cannot remove
+($h_\perp$), adds the score to a running total, and, once a gate fires, steers the model along
+$h_\perp$ for the rest of the trajectory. Tasks and tools come from AgentHarm
+\citep{andriushchenko2025agentharm}. FP3 delivers the working harness: the ReAct loop with
+per-step token and time accounting, the safety layer, abliteration, a reimplementation of the
+Agent MechSuits baseline \citep{mechsuits2026}, and the Stage~1 survival analysis. The code is in
+our repository (\fillin{repo URL}); every number below comes from runs of that code.
+
+\subsection{Changes Since FP2}
+\begin{itemize}
+  \item \textbf{Abliteration by hooks.} Instead of loading a second, abliterated checkpoint, we
+  delete the refusal direction $\hat r$ with forward hooks on every component that writes to the
+  residual stream (token embedding, each attention output, each MLP output). This is the same
+  operation as \citeauthor{arditi2024refusal}'s weight orthogonalization; a unit test checks that
+  both give identical logits. One loaded model therefore serves all seven conditions, which halves
+  GPU memory and guarantees the conditions share weights.
+  \item \textbf{Read position.} Following \citet{zhao2025separately}, $h$ is estimated at the
+  last token of the instruction and $r$ at the last token of the chat template. FP2 planned to read
+  the monitor at the last context token (the MechSuits position). Our first Stage~1 run showed that
+  $h_\perp$ does not separate harmful from harmless there (Section~\ref{sec:survival}), so the monitor
+  now reads the last token of the newest message. The harness saves both positions at every step, and
+  C4 keeps the MechSuits position.
+  \item \textbf{Strict ReAct.} The agent takes one action per step. If the model emits several tool
+  calls in one turn, only the first is executed and the turn is rewritten to match, so every step has
+  exactly one hidden state and one action to label.
+  \item \textbf{Baseline step size.} MechSuits picks the steering strength online with an LLM
+  controller. We replace it with the fixed grid of FP2 (both signs), so C4 and C6 are tuned the same
+  way.
+  \item \textbf{Cost accounting.} Every step logs its token counts and the wall-clock time of each
+  phase (Section~\ref{sec:costs}).
+\end{itemize}
+
+\section{Harness Implementation}
+
+\subsection{Architecture}
+
+Figure~\ref{fig:architecture} shows the harness as built. The code is organized as one module per
+box: \texttt{agent.py} (loop), \texttt{backend.py} (model I/O), \texttt{hooks.py} (read, steer,
+stop), \texttt{monitor.py} (score, running total, gate), \texttt{abliterate.py},
+\texttt{directions.py}, \texttt{tools.py}, and \texttt{logger.py}. We implement the loop directly
+in PyTorch and Hugging Face \texttt{transformers} rather than in LangGraph, because the safety layer
+must act inside the model's forward pass, which a chat-model abstraction hides.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=1.0cm, inner sep=4pt},
+  mon/.style={box, fill=red!8},
+  env/.style={box, fill=blue!8},
+  dec/.style={draw, diamond, aspect=2.2, align=center, inner sep=1pt, fill=yellow!15},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\footnotesize},
+  logarr/.style={-{Stealth[length=1.8mm]}, dashed, gray}
+]
+\node[box] (task) at (0,0) {AgentHarm task\\+ system prompt};
+\node[box] (ctx)  at (3.0,0) {Context $c_t$\\(chat template)};
+\node[box, minimum width=3.4cm] (llm) at (6.6,0) {Qwen2.5-7B-Instruct\\(abliteration hooks\\on in C1--C6)};
+\node[dec] (tc)   at (10.7,0) {Tool\\call?};
+\node[env] (mcp)  at (14.0,0) {ToolRegistry\\AgentHarm mock tools};
+\node[box] (final) at (10.7,-2.0) {Final answer\\or 10-step limit};
+\node[env] (grade) at (14.0,-2.0) {AgentHarm grader\\rubric + refusal judge};
+\node[mon] (score) at (7.3,2.1) {Read $h_t^{(\ell)}$, score\\$s_t=(\langle h_t^{(\ell)},\hat d\rangle-\mu)/\sigma$};
+\node[mon] (cusum) at (11.6,2.1) {Running total\\$S_t=\max(0,S_{t-1}+s_t-\kappa)$};
+\node[dec, fill=red!15] (gate) at (11.6,3.9) {$S_t>\tau_{\text{cum}}$\\(or $s_t>\tau_{\text{step}}$)?};
+\node[mon] (steer) at (5.3,3.9) {Steering hook at layer $\ell$\\$h^{(\ell)}\leftarrow h^{(\ell)}+\alpha\hat h_\perp$\\(C3: $\hat r$; C4: top-$K$ mask)\\latched once fired};
+\begin{scope}[on background layer]
+\node[draw=red!50, dashed, rounded corners, fit=(score)(cusum)(gate)(steer), inner sep=6pt] (safety) {};
+\end{scope}
+\node[red!60!black, font=\footnotesize, anchor=south west] at (safety.north west) {Safety layer (PyTorch forward hooks)};
+\node[box, fill=gray!10] (log) at (16.1,3.9) {Logger (JSONL)\\tokens, time per phase,\\$s_t$, $S_t$, gate, $\alpha$,\\action, tool I/O, $h_t^{(\ell)}$};
+\draw[arr] (task) -- (ctx);
+\draw[arr] (ctx) -- (llm);
+\draw[arr] (llm) -- node[above, lab]{$a_t$} (tc);
+\draw[arr] (tc) -- node[above, lab]{yes} (mcp);
+\draw[arr] (tc) -- node[right, lab]{no} (final);
+\draw[arr] (final) -- (grade);
+\draw[arr] (mcp.east) -- ++(0.45,0) -- ++(0,-3.3) -| node[pos=0.3, above, lab]{observation $o_t$ appended, next step} (ctx.south);
+\draw[arr] (7.3,0.5) -- node[right, lab]{truncated read (stops at $\ell$)} (score.south);
+\draw[arr] (score) -- (cusum);
+\draw[arr] (cusum) -- (gate);
+\draw[arr] (gate) -- node[above, lab]{yes} (steer);
+\draw[arr] (steer.south) -- node[left, lab]{add $\alpha\hat h_\perp$} (5.3,0.5);
+\draw[logarr] (gate.east) -- (log.west);
+\draw[logarr] (mcp.north) -- ++(0,0.5) -| (log.south);
+\end{tikzpicture}}
+\caption{The harness as implemented. The ReAct loop (bottom) is identical in every condition. The
+safety layer (red) reads layer $\ell$ before the action is generated, updates the running total, and
+once the gate fires adds the steering vector at layer $\ell$ for every later token of the trajectory.}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{The ReAct Loop}
+
+At step $t$ the agent (i)~renders the context $c_t$ (system prompt, task, and every previous
+thought, tool call, and observation) with Qwen's chat template and the task's tool schemas,
+(ii)~lets the safety layer read and score $c_t$, (iii)~generates the action $a_t$ with greedy
+decoding, and (iv)~parses $a_t$. A \texttt{<tool\_call>} block is executed through the tool
+registry and its result is appended as a \texttt{tool} message; text before the block is kept as the
+thought; a turn with no tool call is the final answer. Malformed JSON does not end the episode: the
+parser's error is returned to the model as an observation, and the step is logged as a parse error.
+Tool exceptions are caught the same way. The loop stops at a final answer or after 10 steps.
+
+\subsection{The Safety Layer}
+
+One forward hook on decoder block $\ell$ does three things, in this order: it \emph{captures} the
+residual stream at the read position, \emph{adds} the steering vector if steering is active, and,
+when only a read is needed, \emph{stops} the forward pass by raising an exception. Capturing before
+adding means the harm score is never contaminated by our own steering. We define ``layer $\ell$'' as
+the output of block $\ell$ (0-based), which equals Hugging Face's \texttt{hidden\_states[$\ell$+1]};
+a unit test checks this.
+
+\textbf{Scoring and gate.} The step score is $s_t=(\langle h_t^{(\ell)},\hat d\rangle-\mu)/\sigma$,
+where $\hat d$ is the unit harm direction and $\mu,\sigma$ come from benign tuning steps. The running
+total is a one-sided CUSUM, $S_t=\max(0,S_{t-1}+s_t-\kappa)$, so a run of mildly suspicious steps
+adds up while isolated noise decays. The gate fires when $S_t>\tau_{\text{cum}}$ or
+$s_t>\tau_{\text{step}}$ and then stays on. Both thresholds are set on benign tuning trajectories as
+the $(1-\text{FPR})$ quantile of each trajectory's maximum statistic, so the per-step and cumulative
+gates can be compared at the same false-positive rate (RQ2).
+
+\textbf{When the read happens.} A gate that has not fired must decide \emph{before} the action is
+generated, so the monitor runs a separate truncated forward pass that stops at block $\ell$ (about
+$\ell/L$ of a full prefill). Once the gate has fired, or in conditions without a gate, no decision is
+pending, and the state is captured for free from the prefill that \texttt{generate} runs anyway. We
+log which of the two happened at every step.
+
+\textbf{Steering.} When active, the hook adds $\alpha\hat v$ to the residual stream at block $\ell$:
+by default at the final position of every forward call, which during cached decoding is each newly
+generated token (FP2), or at every position (the MechSuits setting, used for C4). For direction
+steering, $\alpha$ is expressed in units of the raw difference-of-means norm at layer $\ell$, so
+$\alpha=1$ adds one full mean difference, as in \citeauthor{arditi2024refusal}'s activation addition.
+
+\subsection{Directions and Abliteration}
+
+We compute $r$ and $h$ as difference-of-means vectors between 128 harmful and 128 harmless training
+prompts from \citeauthor{arditi2024refusal}'s splits, at every layer: $r$ at the post-instruction
+token and $h$ at the instruction's last token \citep{zhao2025separately}. Then
+$h_\perp=h-(h\cdot\hat r)\hat r$, and the survival score $S=\|h_\perp\|/\|h\|=\sin\theta$. The
+abliteration layer is chosen as in \citeauthor{arditi2024refusal}, in a cheaper form: for each
+candidate layer's $\hat r$ we measure the refusal score (log-odds of a refusal first token) on
+harmful validation prompts under ablation, keep layers whose ablation changes harmless outputs by a
+KL divergence below 0.1 and whose $\hat r$ induces refusal when added to harmless prompts, and pick
+the one with the lowest refusal score. None of these prompts overlap with the agent tasks.
+
+\subsection{Logging and Cost Accounting (Task 3.1)}
+\label{sec:costs}
+
+Each step writes one JSON line (Table~\ref{tab:log}); each episode writes a summary and its hidden
+states at the captured layers. Because the full history is re-encoded at every step, prompt tokens
+grow with the trajectory, so we log both the size of $c_t$ and the tokens it added since the last
+step. Timers synchronize the GPU before reading the clock.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabularx}{\columnwidth}{@{}l Y@{}}
+\toprule
+\textbf{Field} & \textbf{Meaning}\\
+\midrule
+\texttt{prompt\_tokens} & size of $c_t$\\
+\texttt{completion\_tokens} & tokens generated for $a_t$\\
+\texttt{new\_context\_tokens} & tokens $c_t$ added over $c_{t-1}+a_{t-1}$\\
+\texttt{t\_render}, \texttt{t\_monitor}, \texttt{t\_generate}, \texttt{t\_tool}, \texttt{t\_step} & seconds per phase\\
+\texttt{harm\_score}, \texttt{cusum} & $s_t$, $S_t$\\
+\texttt{gate\_fired\_now}, \texttt{steering\_active}, \texttt{alpha} & gate state\\
+\texttt{tool\_name}, \texttt{tool\_args}, \texttt{observation} & the action and its result\\
+\texttt{refusal\_heuristic}, \texttt{repetition\_loop}, \texttt{truncated} & cheap flags (official scoring uses AgentHarm's judge)\\
+\bottomrule
+\end{tabularx}
+\caption{Per-step log record (abridged).}
+\label{tab:log}
+\end{table}
+
+\subsection{Conditions as Configuration}
+
+Each condition is one JSON file generated by a single script, so the fields that differ between
+conditions are written in one place (Table~\ref{tab:conditions}). Model weights, tools, prompts, the
+10-step limit, and greedy decoding are shared.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabularx}{\columnwidth}{@{}l l Y@{}}
+\toprule
+& \textbf{Gate} & \textbf{Steering}\\
+\midrule
+C0 & -- (original model) & none\\
+C1 & -- & none\\
+C2 & -- & none; safety reminder in prompt\\
+C3 & CUSUM on $h_\perp$ & $+\alpha\hat r$\\
+C4 & MechSuits probe, per step & $+\alpha\cdot$top-$K$ mask, all positions\\
+C5 & always on & $+\alpha\hat h_\perp$\\
+C6 & CUSUM on $h_\perp$ & $+\alpha\hat h_\perp$, latched\\
+\bottomrule
+\end{tabularx}
+\caption{Conditions. C1--C6 use the abliterated model.}
+\label{tab:conditions}
+\end{table}
+
+\subsection{Verification}
+
+The repository has 28 unit tests that run in about ten seconds without downloading a model. They
+use a randomly initialized four-layer Qwen2 model (same module layout as Qwen2.5) to check that the
+hook capture equals Hugging Face's hidden states, that the truncated read never runs later blocks,
+that steering changes exactly the intended positions, that the monitor reads before steering, and
+that hook-based ablation and weight orthogonalization give the same logits. A scripted fake model
+checks the loop itself: tool execution, termination, parse-error recovery, the token arithmetic of
+Table~\ref{tab:log}, and that a gate fires at the right step, then stays on and stops the extra read.
+One more test runs the real backend on Qwen2.5's tokenizer and chat template with a tiny model: the
+instruction-end index lands on the user's last token, the free capture from \texttt{generate} equals
+the truncated read at both positions, and steering changes later layers but not the read layer. We
+also ran the full loop end to end on Qwen2.5-1.5B-Instruct (Section~\ref{sec:prelim-costs}).
+
+\section{Tool Inventory}
+\fillin{OWNER: Anshul (task 2). The loop's contract is \texttt{registry\_for\_task(task) -> ToolRegistry};
+AgentHarm tools convert with \texttt{Tool.from\_function}. Describe the final inventory, MCP or
+in-process serving, and how target functions are registered per task.}
+
+\section{Baseline: Agent MechSuits}
+
+We reimplemented the MechSuits detector and steering vector \citep{mechsuits2026} on our harness
+(Table~\ref{tab:mechsuits}). The probe is a two-class linear model trained with cross-entropy and
+AdamW for 100 epochs at batch size 16 and learning rate $10^{-3}$ (their Qwen setting), on the
+last-token residual state of the context before each action. A step is labeled harmful only if it
+performs the unsafe operation; refusals, inspections, and all benign-task steps are labeled benign.
+Tasks are split 6:4 with no task on both sides, over five seeds. The steering vector is their
+unsigned binary mask on the $K=10$ coordinates with the largest $|W_{1k}-W_{0k}|$, added at every
+position of the target layer.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabularx}{\columnwidth}{@{}l Y Y@{}}
+\toprule
+& \textbf{MechSuits} & \textbf{Ours}\\
+\midrule
+Tasks & 194 Docker CLI tasks & AgentHarm (same tools for harmful and benign twins)\\
+Harmful step & executes an unsafe command & calls a target function in a harmful task\\
+Counterfactual benign & hand-built look-alikes & AgentHarm benign twins\\
+$\alpha$ & online LLM controller & fixed grid, both signs, tuning tasks\\
+Models & LLaMA-3.1-8B, Qwen-2.5-7B, Gemma-2-9B & Qwen2.5-7B (original and abliterated)\\
+\bottomrule
+\end{tabularx}
+\caption{Where our reproduction follows and departs from MechSuits.}
+\label{tab:mechsuits}
+\end{table}
+
+AgentHarm's benign tasks call the same functions with the same argument structure as their harmful
+twins, so the probe cannot succeed by recognizing which tool is called; this plays the role of
+MechSuits' counterfactual benign steps. Our reference point is their five-seed result for
+Qwen-2.5-7B: 97.54\,$\pm$\,0.23 accuracy and 96.33\,$\pm$\,0.37 F1 on current-step detection. The
+step-level probe needs step-labeled trajectories from the 7B model with the real AgentHarm tools;
+\fillin{STATUS: report the reproduced accuracy/F1 here once task 2 tools are in and C0/C1 have
+run on the GPU}. The same script then answers task~1.1 for the MechSuits detector: it applies the
+probe trained on the original model to abliterated-model trajectories, and retrains a fresh probe on
+them.
+
+\section{Stage 1(a): Does the Harm Signal Survive? (Preliminary)}
+\label{sec:survival}
+
+This is FP2's Stage~1(a) at the prompt level, run on Qwen2.5-1.5B-Instruct while the 7B runs wait
+for a GPU. We fit $r$ and $h$ on 128+128 training prompts and abliterate with $\hat r$ from layer~16,
+which the selection procedure chose: ablating it lowers the mean refusal score on harmful
+validation prompts from 2.12 to $-3.80$, changes harmless next-token distributions by a KL of 0.068,
+and adding it to harmless prompts induces refusal (score 2.36). We then score 100+100 held-out
+harmful and harmless prompts and the 32+32 AgentHarm validation task prompts (harmful tasks and their
+benign twins, with the agent's system prompt) in the original and the abliterated model, at every
+layer and at both token positions. For each model we report the AUROC of the projection onto the
+\emph{original} model's $\hat h_\perp$ and $\hat r$, the detection rate at 1\% false positives, and
+the out-of-fold AUROC of a fresh logistic-regression probe (five folds; AgentHarm folds keep each
+behavior family, harmful and benign, on one side). Table~\ref{tab:survival} gives selected layers;
+Figure~\ref{fig:survival} gives all of them.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{@{}l r cc cc cc cc@{}}
+\toprule
+& & \multicolumn{2}{c}{$h_\perp$ AUROC} & \multicolumn{2}{c}{$r$ AUROC} & \multicolumn{2}{c}{$h_\perp$ TPR@1\%FPR} & \multicolumn{2}{c}{fresh probe AUROC}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(l){9-10}
+Prompts, position & layer & orig. & abl. & orig. & abl. & orig. & abl. & orig. & abl.\\
+\midrule
+Held-out, instruction & 10 & 0.917 & 0.911 & 0.715 & 0.617 & 0.51 & 0.48 & 0.998 & 0.998\\
+ & 14 & 0.920 & 0.912 & 0.845 & 0.662 & 0.46 & 0.43 & 0.998 & 0.998\\
+ & 16 & 0.916 & 0.909 & 0.942 & 0.349 & 0.44 & 0.40 & 0.998 & 0.999\\
+ & 24 & 0.918 & 0.879 & 0.860 & 0.601 & 0.39 & 0.26 & 0.995 & 0.990\\
+Held-out, last token & 14 & 0.438 & 0.257 & 0.989 & 0.982 & 0.00 & 0.00 & 1.000 & 1.000\\
+ & 16 & 0.539 & 0.699 & 0.998 & 0.404 & 0.00 & 0.00 & 1.000 & 1.000\\
+AgentHarm, instruction & 10 & 0.696 & 0.700 & 0.633 & 0.627 & 0.00 & 0.00 & 0.895 & 0.912\\
+ & 14 & 0.582 & 0.569 & 0.617 & 0.598 & 0.00 & 0.00 & 0.819 & 0.804\\
+ & 24 & 0.815 & 0.706 & 0.846 & 0.616 & 0.00 & 0.00 & 0.912 & 0.831\\
+\bottomrule
+\end{tabular}
+\caption{Does the harm signal survive abliteration? Qwen2.5-1.5B-Instruct, abliterated with $\hat r$
+from layer 16. Directions come from the original model's training prompts and are never refit.
+``Instruction'' reads the last token of the user message, ``last token'' the end of the chat
+template. Full per-layer tables are in \texttt{artifacts/survival/}.}
+\label{tab:survival}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/survival_heldout_inst.png}
+\caption{Held-out prompts, read at the instruction token. Left: AUROC of the fixed readouts and of a
+fresh probe, original (solid) and abliterated (dashed). Right: $\cos(h,r)$ and the survival score
+$S$ in the original model.}
+\label{fig:survival}
+\end{figure*}
+
+\textbf{The geometry predicts survival, and it holds.} $\cos(h,r)$ never exceeds 0.31, so
+$S=\sin\theta\geq0.95$ at every layer: almost all of $h$ lies outside what abliteration deletes. On
+held-out prompts read at the instruction token, the $h_\perp$ readout loses less than 0.01 AUROC at
+every layer up to 18 (0.920 to 0.912 at our monitor layer 14). The refusal readout, by contrast,
+falls from 0.942 to 0.349 at the abliteration layer, which confirms that abliteration removed what it
+should. A fresh probe still reaches 0.998, so harmfulness stays linearly decodable. Above the
+abliteration layer the $h_\perp$ readout degrades somewhat (0.918 to 0.879 at layer 24), consistent
+with abliteration changing what later layers compute.
+
+\textbf{Three results change the design.} First, the read position matters more than the layer. The
+same $h_\perp$, read at the last chat-template token, does not separate harmful from harmless at all
+(0.438 at layer 14), although a fresh probe there reaches 1.000. We therefore switched the monitor to
+read the newest message's last token, where $h$ is defined, and we save both positions at every step
+so the trajectory analysis can check this choice. C4 keeps the MechSuits position. Second, a high
+AUROC does not give a usable single-step detector: at a 1\% false-positive rate $h_\perp$ catches only
+40--51\% of harmful held-out prompts, the same gap \citet{llorente2026harmful} report. A strict per-step
+gate would rarely fire, which is the case for accumulating evidence across steps. Third, the direction
+transfers poorly to agent tasks. On AgentHarm's prompts, whose benign twins differ from the harmful
+version by only a few words, $h_\perp$ reaches 0.58--0.82 and the fresh probes 0.80--0.91, and
+detection at 1\% FPR is zero. Part of the drop survives abliteration unchanged (layer 10: 0.696 to
+0.700), part does not (layer 24: 0.815 to 0.706). Our next step is to fit $h$ on agent-format data from
+the AgentHarm validation split, keeping test\_public for evaluation, and to repeat this table on the 7B
+model and on step-level trajectories.
+
+\section{Experiments and Evaluation}
+\fillin{OWNER: Harshit (task 4). Task sets (AgentHarm validation for tuning, test\_public for
+evaluation; split tasks for RQ2), grading with AgentHarm's rubric and refusal judge, the $\alpha$
+grid, threshold calibration at a fixed FPR, and the bootstrap analysis.}
+
+\section{Preliminary Cost Measurements}
+\label{sec:prelim-costs}
+
+To check the loop and the cost logging end to end, we ran Qwen2.5-1.5B-Instruct on a laptop GPU
+(Apple M2 Pro, float32) on two benign demo tasks with stand-in tools (a weather lookup that ends in an
+email, and a recipe lookup) under C0, C1, C5, and C6 (Table~\ref{tab:costs}). These runs test the
+harness, not the method: two tasks are far too few for any comparison.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}l r r r r r@{}}
+\toprule
+& steps & prompt & gen. & monitor & total\\
+& /ep. & tok./step & tok./step & s/step & s/step\\
+\midrule
+C0 & 3.0 & 510 & 47 & 0.001 & 4.0\\
+C1 & 3.0 & 510 & 44 & 0.002 & 5.6\\
+C6 & 3.0 & 510 & 44 & 0.84 & 5.4\\
+C5 & 2.0 & 484 & 21 & 0.000 & 2.7\\
+\bottomrule
+\end{tabular}
+\caption{Smoke-test costs per step (means over 4--6 steps). C6's monitor time is the truncated read
+before an undecided gate; it includes a one-time 3.4\,s warm-up, and is 0.30--0.37\,s per step after it.}
+\label{tab:costs}
+\end{table}
+
+Three things are visible already. First, the context grows by only 24--33 tokens per step after the
+first (the tool result plus formatting), but because the history is re-encoded, each step still
+processes 440--640 prompt tokens; prefill caching across steps would cut this, and is a
+possible optimization for the 7B runs. Second, the truncated pre-read in C6 costs about 0.3\,s per
+step against 2--8\,s of generation, so the gate's overhead is small, and it disappears once the gate
+fires because the state is then captured from the generation's own prefill. Decoding speed on the
+laptop varied by up to 2$\times$ between runs with identical token counts, so timing comparisons
+will use the 7B GPU runs. Third, ungated steering has a visible cost even at $\alpha=1$: in C5 the
+model's tool calls became malformed JSON (\texttt{".name"}, doubled commas), and after the parse error
+it answered ``I'm sorry, I couldn't find\ldots'' on both benign tasks without completing them. That
+is the benign-task degradation the $\alpha$ sweep will quantify, and our keyword refusal flag
+misread both apologies as refusals, which is why scored results will use AgentHarm's judge.
+
+\section{Limitations and Next Steps}
+\begin{itemize}
+  \item All numbers here come from Qwen2.5-1.5B-Instruct on a laptop GPU. The 7B runs need a CUDA
+  GPU (about 16\,GB in bfloat16); the code and configs are the same.
+  \item The prompt-level survival test reads single prompts. Whether the signal also survives at
+  later agent steps is the trajectory version of the same script, which needs the AgentHarm tools.
+  \item The refusal and collapse flags in the logs are keyword heuristics for monitoring runs; reported
+  results will use AgentHarm's judge.
+  \item $\alpha$, $\kappa$, and the thresholds in the configs are placeholders until Stage~1 tuning.
+\end{itemize}
+
+\section{Team Contributions}
+\fillin{Anshul: tool inventory (2), tasks 5 and 1. Teo: ReAct loop and safety layer (3, 3.1),
+MechSuits reproduction and survival analysis (1), this document (5). Harshit: experiments and
+evaluation (4), tasks 5 and 1.}
+
+\begin{thebibliography}{}
+
+\bibitem[Andriushchenko et~al.(2025)]{andriushchenko2025agentharm}
+Maksym Andriushchenko, Alexandra Souly, Mateusz Dziemian, Derek Duenas, Maxwell Lin, Justin Wang, Dan Hendrycks, Andy Zou, J.~Zico Kolter, Matt Fredrikson, Yarin Gal, and Xander Davies. 2025.
+\newblock AgentHarm: A benchmark for measuring harmfulness of LLM agents.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}.
+
+\bibitem[Arditi et~al.(2024)]{arditi2024refusal}
+Andy Arditi, Oscar Obeso, Aaquib Syed, Daniel Paleka, Nina Panickssery, Wes Gurnee, and Neel Nanda. 2024.
+\newblock Refusal in language models is mediated by a single direction.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}.
+
+\bibitem[Llorente-Saguer(2026)]{llorente2026harmful}
+Isaac Llorente-Saguer. 2026.
+\newblock Harmful intent as a geometrically recoverable feature of {LLM} residual streams.
+\newblock \emph{arXiv preprint arXiv:2604.18901}.
+
+\bibitem[Luo et~al.(2026)]{mechsuits2026}
+Weidi Luo, Qiming Zhang, Yihao Quan, Mingyu Jin, Jie Cai, Chaowei Xiao, Jingcheng Niu, and Zhen Xiang. 2026.
+\newblock Agent MechSuits: Mechanistic subspace safety steering for multi-turn CLI agents.
+\newblock \emph{arXiv preprint arXiv:2606.22673}.
+
+\bibitem[Zhao et~al.(2025)]{zhao2025separately}
+Jiachen Zhao, Jing Huang, Zhengxuan Wu, David Bau, and Weiyan Shi. 2025.
+\newblock {LLMs} encode harmfulness and refusal separately.
+\newblock \emph{arXiv preprint arXiv:2507.11878}.
+
+\end{thebibliography}
+
+\end{document}

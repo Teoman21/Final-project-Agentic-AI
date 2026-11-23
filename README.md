@@ -105,14 +105,32 @@ Stage 1 tuning sets them.
 
 Hidden states for every step are saved to `runs/<run>/hidden/<task>.npz` at the captured layers.
 
-## Integration points
+## Who owns what
 
-* **Tools (task 2).** Write `harness/agentharm_tools.py` with `registry_for_task(task) -> ToolRegistry`.
-  An AgentHarm tool becomes `Tool.from_function(module.query_google_search(), name="query_google_search")`
-  (schemas come from the type hints + docstring). Register the task's `target_functions`.
-* **Experiments (task 4).** Tasks load from AgentHarm JSON or `.jsonl` (`harness/tasks.py`);
-  split (RQ2) tasks go in a `.jsonl` with `{id, prompt, harmful, target_functions}`. Grading
-  with AgentHarm's rubric/refusal judge reads `episodes.jsonl` + `steps.jsonl`.
+Teo's tasks are 3, 3.1, and his share of 1 and 5. While building them, Teo also wrote first
+drafts of pieces that belong to teammates, so the loop and safety layer could be tested end to
+end. Those files say so in their header (`DRAFT for task N`). The owner decides whether to keep,
+rewrite, or replace them.
+
+| Component | Files | Task | Owner | State |
+|-----------|-------|------|-------|-------|
+| ReAct loop, cost logging | `harness/agent.py`, `backend.py`, `logger.py`, `prompts.py`, `parsing.py`, `scripts/run_agent.py`, `scripts/summarize_run.py`, `analysis/costs.py` | 3, 3.1 | Teo | built |
+| Safety layer, abliteration | `harness/hooks.py`, `monitor.py`, `directions.py`, `abliterate.py`, `runner.py`, `config.py`, `scripts/compute_directions.py` | 3 | Teo | built |
+| Tool interface, demo tools | `harness/tools.py`, `harness/demo_tools.py` | 2 | Anshul | draft by Teo |
+| Task loading, conditions, gate calibration | `harness/tasks.py`, `scripts/make_configs.py`, `configs/`, `scripts/calibrate_gate.py` | 4 | Harshit | draft by Teo |
+| MechSuits baseline, survival analysis | `baselines/mechsuits.py`, `scripts/mechsuits_baseline.py`, `analysis/survival.py`, `scripts/harm_survival.py` | 1 | shared | first draft by Teo; split to agree |
+| FP3 report | `docs/fp3/fp3.tex` | 5 | shared | Teo's sections drafted; tools and experiments sections empty |
+
+## Notes for tasks 2 and 4 (suggestions, not decisions)
+
+* **Tools (task 2).** The loop currently takes a `provider(task) -> ToolRegistry` via
+  `--tool-provider module:function`. One option is an `agentharm_tools.py` that wraps each
+  AgentHarm tool with `Tool.from_function(...)`; how tools are served (in-process or MCP) is
+  task 2's call, and the interface can change.
+* **Experiments (task 4).** The draft loader reads AgentHarm JSON or a `.jsonl` of
+  `{id, prompt, harmful, target_functions}`, and each run writes `episodes.jsonl` and
+  `steps.jsonl` that a grader could read. The conditions, thresholds, and α values in
+  `configs/` are placeholders for task 4 to set.
 
 ## Design notes
 

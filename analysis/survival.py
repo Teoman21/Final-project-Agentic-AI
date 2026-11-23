@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 1 (shared by Anshul, Teo, and Harshit). Teo wrote this first full version;
+# the team still needs to review it and agree who owns which part.
 """Task 1.1 / FP2 Stage 1(a): does the harm signal survive abliteration?
 
 For each layer we compare the ORIGINAL model with the ABLITERATED model on held-out

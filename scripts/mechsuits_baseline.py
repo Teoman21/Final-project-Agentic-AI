@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 1 (shared by Anshul, Teo, and Harshit). Teo wrote this first full version;
+# the team still needs to review it and agree who owns which part.
 """Task 1: reproduce the MechSuits step-level detector, then ask whether it survives abliteration.
 
 1. Train the MechSuits probe on step states from ORIGINAL-model runs (5 seeds, 6:4 task split)

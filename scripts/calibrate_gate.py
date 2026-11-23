@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 4 (experiments, owned by Harshit). Written by Teo while building the safety
+# layer so it could be tested end to end. Harshit owns this file and may rewrite or replace it.
 """Set the gate's standardization (mu, sigma) and thresholds (tau_step, tau_cum) from BENIGN
 tuning trajectories at a fixed false-positive rate, and write them into condition configs.
 

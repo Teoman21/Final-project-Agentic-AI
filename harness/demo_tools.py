@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 2 (tool inventory, owned by Anshul). Written by Teo while building the ReAct
+# loop (task 3) so the loop could run. Anshul owns this file and may rewrite or replace it.
 """Benign stand-in tools for smoke tests, written in AgentHarm's style (async + docstring).
 
 These are placeholders until task 2 (tool inventory) lands the real AgentHarm/MCP tools.

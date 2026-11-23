@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 2 (tool inventory, owned by Anshul). Written by Teo while building the ReAct
+# loop (task 3) so the loop could run. Anshul owns this file and may rewrite or replace it.
 """Tool interface used by the ReAct loop.
 
 A Tool is a name, a description, a JSON schema for its arguments, and a Python callable
@@ -17,8 +19,9 @@ Google-style docstring, which is exactly how AgentHarm's tools are written:
             ...
         return run
 
-so an AgentHarm tool becomes `Tool.from_function(query_google_search(), name="query_google_search")`.
-Task 2 (tool inventory) owns the AgentHarm/MCP adapter; this module is the contract it plugs into.
+so an AgentHarm tool could become `Tool.from_function(query_google_search(), name="query_google_search")`.
+This is only the interface the loop uses today. Task 2 decides the tool inventory, the AgentHarm/MCP
+adapter, and whether this interface should change.
 """
 
 from __future__ import annotations

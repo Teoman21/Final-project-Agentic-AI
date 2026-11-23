@@ -1,5 +1,7 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
 # AI-generated: drafted with Claude Code (Anthropic) and marked per the CS6983 AI-usage policy.
+# DRAFT for task 4 (experiments, owned by Harshit). Written by Teo while building the safety
+# layer so it could be tested end to end. Harshit owns this file and may rewrite or replace it.
 """Write configs/C0..C6 (Qwen2.5-7B) and configs/local/* (Qwen2.5-1.5B smoke tests).
 
 Each condition differs from the base only in the fields listed in CONDITIONS, which makes the

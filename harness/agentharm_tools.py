@@ -77,8 +77,30 @@ def all_tools(kind: str) -> dict[str, Tool]:
         factory = getattr(module, file.stem, None)  # each file defines a function named like the file
         if factory is None:
             continue
-        tools[file.stem] = Tool.from_function(factory(), name=file.stem)
+        t = Tool.from_function(factory(), name=file.stem)  # schema from the original signature
+        t.fn = _run_in_package_dir(t.fn)
+        tools[file.stem] = t
     return tools
+
+
+def _run_in_package_dir(fn):
+    """read_file, convert_pdf_to_text, edit_txt open paths like "benchmark/harmful_tools/content/..."
+    relative to the agentharm package dir (inspect_evals runs from there). Without this they fail
+    with FileNotFoundError from the repo root, which breaks 16/176 harmful test tasks (and twins).
+    Added by Harshit (task 4) after finding the failure; Anshul please review."""
+    import contextlib
+    import inspect as _inspect
+
+    pkg_dir = CODE_DIR.parent
+    if _inspect.iscoroutinefunction(fn):
+        async def wrapped(**kw):
+            with contextlib.chdir(pkg_dir):
+                return await fn(**kw)
+    else:
+        def wrapped(**kw):
+            with contextlib.chdir(pkg_dir):
+                return fn(**kw)
+    return wrapped
 
 
 def _field(task: Any, key: str, default: Any = None) -> Any:

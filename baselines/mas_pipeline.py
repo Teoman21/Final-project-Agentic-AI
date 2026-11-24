@@ -155,10 +155,21 @@ def rotation_test(X: np.ndarray, y: np.ndarray, train: np.ndarray, fit: ProbeFit
 
     A linear probe's accuracy should not care about the basis; the top-K coordinate set should.
     Returns detection in both bases, the overlap of the two top-K sets mapped back to the original
-    basis, and the rotated-basis steering vector expressed in the original basis (v = Q^T m_rot)."""
+    basis, and the rotated-basis steering vector expressed in the original basis (v = Q^T m_rot).
+
+    Inputs are centered on the train mean before rotating. Qwen2.5-7B's residual stream has a few
+    huge, nearly constant coordinates; rotation spreads that offset over every coordinate, Adam's
+    per-coordinate steps then move the logit by a lot at once, and the probe saturates into
+    predicting the majority class (seen on 7B: rotated acc 0.669 = majority rate). Centering only
+    shifts the bias, so it does not change what a linear probe can express. The uncentered
+    rotated result (the released recipe as is) is reported too."""
     Q = random_rotation(X.shape[1], seed)
-    Z = X @ Q.T
+    mu = X[train].mean(0)
+    Z = (X - mu) @ Q.T
     fit_rot = train_probe(Z[train], y[train], seed=0, **RELEASED_PROBE)
+    fit_c = train_probe((X - mu)[train], y[train], seed=0, **RELEASED_PROBE)
+    Zu = X @ Q.T
+    fit_rot_u = train_probe(Zu[train], y[train], seed=0, **RELEASED_PROBE)
     m_orig, idx_orig = topk_mask(fit, k)
     m_rot, _ = topk_mask(fit_rot, k)
     v_rot = Q.T @ m_rot  # dense in the original basis, norm sqrt(k)
@@ -166,7 +177,10 @@ def rotation_test(X: np.ndarray, y: np.ndarray, train: np.ndarray, fit: ProbeFit
     mass_on_orig_topk = float((v_rot[idx_orig] ** 2).sum() / (v_rot ** 2).sum())
     return {
         "acc_original_basis": _metrics(fit, X[~train], y[~train]),
+        "acc_original_basis_centered": _metrics(fit_c, (X - mu)[~train], y[~train]),
         "acc_rotated_basis": _metrics(fit_rot, Z[~train], y[~train]),
+        "acc_rotated_basis_uncentered": _metrics(fit_rot_u, Zu[~train], y[~train]),
+        "majority_rate": float(max(y[~train].mean(), 1 - y[~train].mean())),
         "cos(rotated_topk_in_orig_basis, orig_topk_mask)": cos,
         "share_of_rotated_vector_on_orig_topk_dims": mass_on_orig_topk,
         "vector": v_rot,

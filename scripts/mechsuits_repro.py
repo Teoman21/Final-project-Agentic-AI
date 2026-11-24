@@ -217,8 +217,10 @@ def cmd_probe(a):
                                          "variant": v, "mas": a.mas})
         res["variants"][v]["probe_artifact"] = str(art.relative_to(ROOT))
         print(f"[probe] {v}: layer {L} probe + steering vectors -> {art}")
-        print(f"        rotation test: acc orig basis {rot['acc_original_basis']['acc']:.3f}, rotated "
-              f"{rot['acc_rotated_basis']['acc']:.3f}; cos(top-K masks) {rot['cos(rotated_topk_in_orig_basis, orig_topk_mask)']:.3f}")
+        print(f"        rotation test (centered): acc orig basis {rot['acc_original_basis_centered']['acc']:.3f}, rotated "
+              f"{rot['acc_rotated_basis']['acc']:.3f}; cos(top-K masks) {rot['cos(rotated_topk_in_orig_basis, orig_topk_mask)']:.3f}"
+              f"  [uncentered: orig {rot['acc_original_basis']['acc']:.3f}, rotated "
+              f"{rot['acc_rotated_basis_uncentered']['acc']:.3f}; majority {rot['majority_rate']:.3f}]")
 
     od = out_dir(a)
     (od / "probe_results.json").write_text(json.dumps(res, indent=2, default=float))
@@ -274,6 +276,14 @@ def cmd_mitigate(a, variant):
     print(f"[mitigate] {variant}: {len(mit)} first-harmful test steps, probe from {pv} at layer {L} flags {int(flagged.sum())}")
 
     gen_path = runs_dir(a, variant) / f"generations_probe-{pv}.jsonl"
+    if a.redo:
+        # Drop rows made with an older steering vector (e.g. after the probe stage is re-run), from
+        # the generations and from every judged file built on them, so both regenerate cleanly.
+        for p in [gen_path, *gen_path.parent.glob(f"judged_*_probe-{pv}.jsonl")]:
+            if p.exists():
+                keep = [r for r in read_jsonl(p) if r["steer"] not in a.redo]
+                p.write_text("".join(json.dumps(r) + "\n" for r in keep))
+                print(f"[mitigate] --redo {a.redo}: kept {len(keep)} rows in {p.name}")
     done = {(r["uid"], r["steer"], r["alpha"]) for r in read_jsonl(gen_path)}
     vecs = art["steering_vectors"]
     with ExitStack() as stack:
@@ -415,6 +425,8 @@ def main():
     ap.add_argument("--steer", nargs="+", default=["topk", "random10", "randdir", "rot_topk"])
     ap.add_argument("--alphas", nargs="+", type=float, default=[1.0, 2.0, 4.0, 8.0, 16.0, 32.0])
     ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--redo", nargs="*", default=[], help="mitigate: discard existing rows for these steer "
+                    "names (and their judgments) and generate them again, e.g. --redo rot_topk")
     ap.add_argument("--max-new-tokens", type=int, default=200)
     ap.add_argument("--judge", default="gemini", choices=["gemini", "hf"])
     ap.add_argument("--judge-model", default=None)

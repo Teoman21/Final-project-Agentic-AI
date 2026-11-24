@@ -90,8 +90,10 @@ def main():
     from baselines.mas_pipeline import random_rotation
     from baselines.mechsuits import topk_mask
 
+    # Centered before rotating: rotation smears the 7B model's huge constant coordinates over every
+    # dimension and the probe then collapses to the majority class (see mas_pipeline.rotation_test).
     Q = random_rotation(data.X.shape[1], seed=0)
-    fit_rot = train_probe(data.X @ Q.T, data.y, seed=0, **kw)
+    fit_rot = train_probe((data.X - data.X.mean(0)) @ Q.T, data.y, seed=0, **kw)
     v_rot = Q.T @ topk_mask(fit_rot, a.k)[0]
     rot = save_artifact(out / f"mechsuits_k{a.k}_rotated.pt", fit, best_layer, a.k, extra | {"rotation_seed": 0})
     rot["mask"] = torch.tensor(v_rot, dtype=torch.float32)

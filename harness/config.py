@@ -66,6 +66,9 @@ class SafetyConfig:
     score_mean: float = 0.0  # standardization from benign tuning steps
     score_std: float = 1.0
     topk_path: Optional[str] = None  # MechSuits baseline artifact (C4)
+    # True: once fired, steer for the rest of the trajectory (C3, C6). False: steer only the steps
+    # the gate flags, re-deciding each step, as MechSuits does (C4).
+    latch: bool = True
 
 
 @dataclass

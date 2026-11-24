@@ -58,10 +58,11 @@ def build_monitor_and_steering(cfg: RunConfig, directions: Optional[Directions])
         n = float(d.norm())
         # s = (raw - mean) / std equals the probe logit when mean=-b/n, std=1/n.
         monitor = HarmMonitor(d, sc.mode, sc.kappa, sc.tau_cum, sc.tau_step,
-                              mean=-float(topk["logit_bias"]) / n, std=1.0 / n)
+                              mean=-float(topk["logit_bias"]) / n, std=1.0 / n, latch=sc.latch)
     elif directions is not None:
         d = directions.raw(sc.score_direction, sc.layer)
-        monitor = HarmMonitor(d, sc.mode, sc.kappa, sc.tau_cum, sc.tau_step, sc.score_mean, sc.score_std)
+        monitor = HarmMonitor(d, sc.mode, sc.kappa, sc.tau_cum, sc.tau_step, sc.score_mean, sc.score_std,
+                              latch=sc.latch)
     elif sc.mode == "off":
         monitor = None  # nothing to score with; hidden states can still be captured
     else:

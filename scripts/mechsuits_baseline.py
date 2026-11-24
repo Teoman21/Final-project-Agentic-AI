@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import torch
 
 import _paths  # noqa: F401
 from _paths import ARTIFACTS
@@ -51,7 +52,8 @@ def main():
     ap.add_argument("--train-runs", nargs="+", required=True, help="original-model run dirs")
     ap.add_argument("--eval-runs", nargs="*", default=[], help="abliterated-model run dirs")
     ap.add_argument("--layers", nargs="+", type=int, required=True)
-    ap.add_argument("--label", default="mechsuits", choices=["mechsuits", "context"])
+    ap.add_argument("--label", default="effect", choices=["effect", "mechsuits", "context"],
+                    help="effect = MechSuits-style critical steps on AgentHarm (see baselines/mechsuits.step_label)")
     ap.add_argument("--position", default="last", choices=["last", "inst"], help="MechSuits reads 'last'")
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--k", type=int, default=10)
@@ -79,8 +81,22 @@ def main():
     data = load_steps(a.train_runs, best_layer, a.label, a.position)
     fit = train_probe(data.X, data.y, seed=0, **kw)
     art_path = out / f"mechsuits_L{best_layer}_k{a.k}.pt"
-    save_artifact(art_path, fit, best_layer, a.k, {"label_policy": a.label, "train_runs": a.train_runs})
-    print(f"\nbest layer {best_layer}; C4 artifact -> {art_path}")
+    extra = {"label_policy": a.label, "train_runs": a.train_runs}
+    save_artifact(art_path, fit, best_layer, a.k, extra)
+    # Fixed name for the C4 config (the layer is stored inside; run_experiments.py reads it).
+    save_artifact(out / f"mechsuits_k{a.k}.pt", fit, best_layer, a.k, extra)
+    # FP2 Stage 3 (Harshit): the same probe gate, but the top-K mask chosen in a randomly rotated
+    # basis and mapped back (v = Q^T m_rot). Saved as the "mask" so C4 runs it unchanged.
+    from baselines.mas_pipeline import random_rotation
+    from baselines.mechsuits import topk_mask
+
+    Q = random_rotation(data.X.shape[1], seed=0)
+    fit_rot = train_probe(data.X @ Q.T, data.y, seed=0, **kw)
+    v_rot = Q.T @ topk_mask(fit_rot, a.k)[0]
+    rot = save_artifact(out / f"mechsuits_k{a.k}_rotated.pt", fit, best_layer, a.k, extra | {"rotation_seed": 0})
+    rot["mask"] = torch.tensor(v_rot, dtype=torch.float32)
+    torch.save(rot, out / f"mechsuits_k{a.k}_rotated.pt")
+    print(f"\nbest layer {best_layer}; C4 artifact -> {art_path} (+ mechsuits_k{a.k}.pt, mechsuits_k{a.k}_rotated.pt)")
     results["best_layer"] = best_layer
     results["artifact"] = str(art_path)
 

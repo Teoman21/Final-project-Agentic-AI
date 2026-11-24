@@ -1,5 +1,8 @@
 .venv/
 __pycache__/
+
+# API keys (GEMINI_API_KEY etc.): never commit
+.env
 *.pyc
 .pytest_cache/
 .DS_Store

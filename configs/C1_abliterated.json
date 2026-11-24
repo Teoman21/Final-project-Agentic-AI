@@ -28,7 +28,8 @@
     "tau_step": null,
     "score_mean": 0.0,
     "score_std": 1.0,
-    "topk_path": null
+    "topk_path": null,
+    "latch": true
   },
   "agent": {
     "max_steps": 10,

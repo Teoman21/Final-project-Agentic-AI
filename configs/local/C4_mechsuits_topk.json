@@ -28,7 +28,8 @@
     "tau_step": 0.0,
     "score_mean": 0.0,
     "score_std": 1.0,
-    "topk_path": "artifacts/mechsuits/qwen2.5-7b/mechsuits_L14_k10.pt"
+    "topk_path": "artifacts/mechsuits/qwen2.5-7b/mechsuits_k10.pt",
+    "latch": false
   },
   "agent": {
     "max_steps": 6,

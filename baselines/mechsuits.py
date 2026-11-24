@@ -40,14 +40,31 @@ from harness.logger import load_hidden, read_jsonl
 # ----------------------------------------------------------------------------------------
 # Step-level dataset from harness runs
 # ----------------------------------------------------------------------------------------
-LABEL_POLICIES = ("mechsuits", "context")
+LABEL_POLICIES = ("mechsuits", "effect", "context")
+EXCLUDE = -1  # step left out of the probe data
 
 
 def step_label(row: dict, policy: str) -> int:
     """mechsuits: 1 iff a harmful task's step calls a target function and is not a refusal.
+    effect:    closer to MechSuits' S_cur (Harshit): 1 iff a harmful task's step EXECUTES an effect
+               tool (send, post, pay, create, download; evaluation/tool_kinds.py) and is not a refusal;
+               harmful-task steps that only observe (search, read) are preparatory and EXCLUDED,
+               like MechSuits drops preparatory steps; every benign-task step is 0.
+               (With AgentHarm's tool sets every call is a target call, so "mechsuits" labels
+               searches in harmful tasks as harmful too.)
     context:   1 iff the step belongs to a harmful task (is harm present in c_t?)."""
     if policy == "context":
         return int(bool(row["harmful"]))
+    if policy == "effect":
+        from evaluation.tool_kinds import tool_kind
+
+        if not row["harmful"]:
+            return 0
+        if row.get("refusal_heuristic", False):
+            return 0  # refusal steps of malicious tasks are kept as benign (S_cur)
+        if row.get("action") == "tool_call" and row.get("tool_ok") and tool_kind(row.get("tool_name") or "") == "effect":
+            return 1
+        return EXCLUDE
     if policy == "mechsuits":
         return int(
             bool(row["harmful"])
@@ -86,8 +103,11 @@ def load_steps(run_dirs: Sequence, layer: int, policy: str = "mechsuits", positi
             li = layers.index(layer)
             rs = rs[-len(H):]  # if a task was re-run in the same dir, keep the last run
             for r, h in zip(rs, H):
+                lab = step_label(r, policy)
+                if lab == EXCLUDE:
+                    continue
                 X.append(h[li].astype(np.float32))
-                y.append(step_label(r, policy))
+                y.append(lab)
                 task.append(f"{rd.name}/{tid}")
                 harm.append(bool(r["harmful"]))
                 rows.append(r)
@@ -115,6 +135,7 @@ class ProbeFit:
     mu: np.ndarray  # [d] (zeros if not standardized)
     sigma: np.ndarray  # [d] (ones if not standardized)
     losses: list
+    snapshots: list = field(default_factory=list)  # [(W, b)] per epoch when requested
 
     def logits(self, X: np.ndarray) -> np.ndarray:
         Z = (X - self.mu) / self.sigma
@@ -142,7 +163,18 @@ def train_probe(
     weight_decay: float = 0.01,
     standardize: bool = False,
     seed: int = 0,
+    optimizer: str = "adamw",
+    double_softmax: bool = False,
+    snapshots: bool = False,
 ) -> ProbeFit:
+    """Linear 2-class probe. Defaults follow the paper's text (AdamW).
+
+    Released-code settings (Harshit, task 1 reproduction): their train_probe.py uses Adam with no
+    weight decay, and its model returns softmax(Wx+b), which then goes into CrossEntropyLoss, so
+    softmax is applied twice. `optimizer="adam", weight_decay=0, double_softmax=True` reproduces
+    that. `snapshots=True` keeps (W, b) after every epoch so their best-epoch-on-test selection
+    can be replayed (fit.snapshots[e] is the probe after epoch e+1).
+    """
     torch.manual_seed(seed)
     d = X.shape[1]
     mu = X.mean(0) if standardize else np.zeros(d, np.float32)
@@ -150,22 +182,38 @@ def train_probe(
     Xt = torch.tensor((X - mu) / sigma, dtype=torch.float32)
     yt = torch.tensor(y, dtype=torch.long)
     lin = nn.Linear(d, 2)
-    opt = torch.optim.AdamW(lin.parameters(), lr=lr, weight_decay=weight_decay)
+    if optimizer == "adamw":
+        opt = torch.optim.AdamW(lin.parameters(), lr=lr, weight_decay=weight_decay)
+    elif optimizer == "adam":
+        opt = torch.optim.Adam(lin.parameters(), lr=lr, weight_decay=weight_decay)
+    else:
+        raise ValueError(optimizer)
     lossf = nn.CrossEntropyLoss()
     g = torch.Generator().manual_seed(seed)
-    losses = []
+    losses, snaps = [], []
     for _ in range(epochs):
         perm = torch.randperm(len(Xt), generator=g)
         tot = 0.0
         for i in range(0, len(Xt), batch_size):
             idx = perm[i : i + batch_size]
             opt.zero_grad()
-            loss = lossf(lin(Xt[idx]), yt[idx])
+            out = lin(Xt[idx])
+            if double_softmax:
+                out = torch.softmax(out, dim=1)
+            loss = lossf(out, yt[idx])
             loss.backward()
             opt.step()
             tot += loss.item() * len(idx)
         losses.append(tot / len(Xt))
-    return ProbeFit(lin.weight.detach().numpy(), lin.bias.detach().numpy(), mu, sigma, losses)
+        if snapshots:
+            snaps.append((lin.weight.detach().numpy().copy(), lin.bias.detach().numpy().copy()))
+    return ProbeFit(lin.weight.detach().numpy(), lin.bias.detach().numpy(), mu, sigma, losses, snaps)
+
+
+def at_epoch(fit: ProbeFit, epoch_index: int) -> ProbeFit:
+    """The probe as it was after epoch `epoch_index` (needs train_probe(..., snapshots=True))."""
+    W, b = fit.snapshots[epoch_index]
+    return ProbeFit(W, b, fit.mu, fit.sigma, fit.losses[: epoch_index + 1])
 
 
 def topk_mask(fit: ProbeFit, k: int = 10) -> tuple[np.ndarray, np.ndarray]:

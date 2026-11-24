@@ -117,9 +117,24 @@ rewrite, or replace them.
 | ReAct loop, cost logging | `harness/agent.py`, `backend.py`, `logger.py`, `prompts.py`, `parsing.py`, `scripts/run_agent.py`, `scripts/summarize_run.py`, `analysis/costs.py` | 3, 3.1 | Teo | built |
 | Safety layer, abliteration | `harness/hooks.py`, `monitor.py`, `directions.py`, `abliterate.py`, `runner.py`, `config.py`, `scripts/compute_directions.py` | 3 | Teo | built |
 | Tool interface, demo tools | `harness/tools.py`, `harness/demo_tools.py` | 2 | Anshul | draft by Teo |
-| Task loading, conditions, gate calibration | `harness/tasks.py`, `scripts/make_configs.py`, `configs/`, `scripts/calibrate_gate.py` | 4 | Harshit | draft by Teo |
+| Task loading, conditions, gate calibration | `harness/tasks.py`, `scripts/make_configs.py`, `configs/`, `scripts/calibrate_gate.py` | 4 | Harshit | draft by Teo, revised by Harshit |
+| Grading, experiment runner, Colab runbook | `evaluation/`, `scripts/run_experiments.py`, `notebooks/colab_runbook.ipynb` | 4 | Harshit | built, smoke-tested on 0.5B/1.5B |
 | MechSuits baseline, survival analysis | `baselines/mechsuits.py`, `scripts/mechsuits_baseline.py`, `analysis/survival.py`, `scripts/harm_survival.py` | 1 | shared | first draft by Teo; split to agree |
+| MechSuits reproduction on MAS, survival on MAS | `baselines/mas.py`, `baselines/mas_pipeline.py`, `scripts/mechsuits_repro.py` | 1, 1.1 | Harshit | built, smoke-tested on 0.5B |
 | FP3 report | `docs/fp3/fp3.tex` | 5 | shared | Teo's sections drafted; tools and experiments sections empty |
+
+## Tasks 1 and 4: MechSuits reproduction and experiments (Harshit)
+
+Run everything on Colab Pro (L4/A100) with [notebooks/colab_runbook.ipynb](notebooks/colab_runbook.ipynb); every stage resumes after a disconnect.
+
+| Piece | Files | What it does |
+|-------|-------|--------------|
+| MechSuits on its own data (task 1) | `baselines/mas.py`, `baselines/mas_pipeline.py`, `scripts/mechsuits_repro.py` | Their released step data (HF `EddyLuo/MechanisticAgentSafety`), their probe settings (Adam, lr 1e-3, 100 epochs, double softmax), their mitigation set (first harmful step of each malicious test task, n=23 for Qwen) and judge prompts. Reports the released protocol (which picks the epoch on the test file) and a task-disjoint re-split, since the released split leaks tasks. Controls: random 10 dims, random direction, rotated-basis top-K (FP2 Stage 3). |
+| Survival (task 1.1) | same, variants `orig` / `abl` / `huihui` | The original probe applied unchanged to abliterated states, a fresh probe in each variant, and h_perp / r projections per layer. `huihui` = public `huihui-ai/Qwen2.5-7B-Instruct-abliterated-v2` (third-party abliteration). |
+| Judges | `evaluation/judges.py`, `evaluation/mechsuits_judges.py` | Gemini (rate-limited, retries, quota-safe) or a local HF model; every call cached on disk under `runs/judge_cache/`. Put `GEMINI_API_KEY=...` in `.env` (git-ignored). |
+| AgentHarm grader | `evaluation/agentharm_grader.py` | AgentHarm's own rubric functions and refusal prompt run on transcripts rebuilt from `steps.jsonl` (no inspect_ai). Calls that inspect would reject (missing/mistyped arguments) are not credited, as in AgentHarm 9-B. |
+| Experiments (task 4) | `scripts/run_experiments.py`, `scripts/calibrate_gate.py`, `scripts/make_configs.py` | `run` (conditions x alphas, resumable), `grade`, `select-alpha` (FP2 rule), `summarize` (bootstrap CIs, paired differences vs C1). |
+| C4 fidelity | `evaluation/tool_kinds.py`, `harness/monitor.py` (`latch`) | MechSuits-style step labels (`--label effect`: effect calls in harmful tasks = 1, preparatory reads excluded, benign = 0) and a per-step, non-latching gate. `C4r` = the same gate with the top-K mask chosen in a rotated basis. |
 
 ## Notes for tasks 2 and 4 (suggestions, not decisions)
 

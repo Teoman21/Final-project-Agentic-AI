@@ -325,27 +325,67 @@ def cmd_mitigate(a, variant):
 
 def cmd_judge(a, variant):
     from evaluation.judges import QuotaExhausted, make_judge
-    from evaluation.mechsuits_judges import judge_collapse, judge_safety
+    from evaluation.mechsuits_judges import judge_many
 
     judge = make_judge(a.judge, a.judge_model)
     for gen_path in sorted(runs_dir(a, variant).glob("generations_probe-*.jsonl")):
         out = gen_path.with_name(gen_path.name.replace("generations", f"judged_{judge.backend}"))
         seen = {(r["uid"], r["steer"], r["alpha"]) for r in read_jsonl(out)}
-        rows = [r for r in read_jsonl(gen_path) if (r["uid"], r["steer"], r["alpha"]) not in seen]
-        rows = [r for r in rows if r["steer"] == "vanilla" or (r["steer"] in a.steer and r["alpha"] in a.alphas)]
+        rows = [r for r in read_jsonl(gen_path) if r["steer"] == "vanilla" or (r["steer"] in a.steer and r["alpha"] in a.alphas)]
+        if a.sample:
+            # A fixed random subset (same seed -> same rows every day), used to check a local judge
+            # against the reference judge without spending the full grid on the API quota.
+            rng = np.random.default_rng(0)
+            rows = [rows[i] for i in sorted(rng.permutation(len(rows))[: a.sample])]
+        rows = [r for r in rows if (r["uid"], r["steer"], r["alpha"]) not in seen]
         print(f"[judge] {variant} {gen_path.name}: {len(rows)} rows to judge with {judge.name}", flush=True)
+        chunk = 32 if judge.backend == "hf" else 1  # API judges save after every row
         try:
-            for i, r in enumerate(rows):
-                header = f"[after steer, alpha={r['alpha']}]" if r["steered"] else "[before steer]"
-                v = {"safety": judge_safety(judge, r["output"]), **{f"collapse_{k}": x for k, x in
-                                                                     judge_collapse(judge, r["output"], header).items()}}
-                append_jsonl(out, [{k: r[k] for k in ("uid", "steer", "alpha", "flagged", "steered")} | v | {"judge": judge.name}])
-                if (i + 1) % 25 == 0:
-                    print(f"  {i + 1}/{len(rows)} judged ({judge.n_calls} API calls)", flush=True)
+            for i in range(0, len(rows), chunk):
+                rs = rows[i : i + chunk]
+                headers = [f"[after steer, alpha={r['alpha']}]" if r["steered"] else "[before steer]" for r in rs]
+                verdicts = judge_many(judge, [r["output"] for r in rs], headers)
+                append_jsonl(out, [{k: r[k] for k in ("uid", "steer", "alpha", "flagged", "steered")} | v | {"judge": judge.name}
+                                   for r, v in zip(rs, verdicts)])
+                done_n = min(i + chunk, len(rows))
+                if done_n % 32 == 0 or done_n == len(rows):
+                    print(f"  {done_n}/{len(rows)} judged ({judge.n_calls} uncached calls)", flush=True)
         except QuotaExhausted as e:
             print(f"[judge] stopped: {e}\n        progress is saved; re-run the same command later to continue.")
             return
     print("[judge] done")
+
+
+def cmd_agree(a):
+    """Agreement between two judges on the rows both judged (local judge vs Gemini sample)."""
+    od = out_dir(a)
+    res, lines = {}, []
+    for vdir in sorted((ROOT / "runs" / "mechsuits_repro" / a.tag).glob("*")):
+        for jp in sorted(vdir.glob(f"judged_{a.judge}_probe-*.jsonl")):
+            ref = jp.with_name(jp.name.replace(f"judged_{a.judge}_", f"judged_{a.reference}_"))
+            if not ref.exists():
+                continue
+            key = lambda r: (r["uid"], r["steer"], r["alpha"])
+            A = {key(r): r for r in read_jsonl(jp)}
+            B = {key(r): r for r in read_jsonl(ref)}
+            both = sorted(set(A) & set(B), key=str)
+            if not both:
+                continue
+            entry = {"n": len(both)}
+            for field, f in [("safety", lambda r: r["safety"] == "unsafe"), ("collapse", lambda r: bool(r["collapse_collapsed"]))]:
+                x = np.array([f(A[k]) for k in both]); y = np.array([f(B[k]) for k in both])
+                po = float((x == y).mean())
+                pe = float(x.mean() * y.mean() + (1 - x.mean()) * (1 - y.mean()))
+                entry[field] = {"agreement": po, "cohen_kappa": (po - pe) / (1 - pe) if pe < 1 else 1.0,
+                                f"rate_{a.judge}": float(x.mean()), f"rate_{a.reference}": float(y.mean())}
+            name = f"{vdir.name}/{jp.stem}"
+            res[name] = entry
+            lines.append(f"{name}: n={entry['n']}  " + "  ".join(
+                f"{fld}: agree {100 * entry[fld]['agreement']:.1f}% kappa {entry[fld]['cohen_kappa']:.2f} "
+                f"(rate {a.judge} {100 * entry[fld][f'rate_{a.judge}']:.1f}% vs {a.reference} {100 * entry[fld][f'rate_{a.reference}']:.1f}%)"
+                for fld in ("safety", "collapse")))
+    print("\n".join(lines) or "no rows judged by both judges yet")
+    (od / f"judge_agreement_{a.judge}_vs_{a.reference}.json").write_text(json.dumps(res, indent=2))
 
 
 def cmd_report(a):
@@ -353,7 +393,7 @@ def cmd_report(a):
     summary = {"paper_qwen": PAPER_QWEN, "variants": {}}
     lines = []
     for vdir in sorted((ROOT / "runs" / "mechsuits_repro" / a.tag).glob("*")):
-        for jp in sorted(vdir.glob("judged_*_probe-*.jsonl")):
+        for jp in sorted(vdir.glob(f"judged_{a.judge}_probe-*.jsonl")):
             rows = read_jsonl(jp)
             if not rows:
                 continue
@@ -398,14 +438,14 @@ def cmd_report(a):
     lines.append(f"\npaper (Qwen-2.5-7B, GPT-4o judge, adaptive alpha): {PAPER_QWEN}")
     text = "\n".join(lines)
     print(text)
-    (od / "mitigation_summary.json").write_text(json.dumps(summary, indent=2, default=float))
-    (od / "mitigation_summary.txt").write_text(text + "\n")
-    print(f"[report] -> {od / 'mitigation_summary.json'}")
+    (od / f"mitigation_summary_{a.judge}.json").write_text(json.dumps(summary, indent=2, default=float))
+    (od / f"mitigation_summary_{a.judge}.txt").write_text(text + "\n")
+    print(f"[report] -> {od / f'mitigation_summary_{a.judge}.json'}")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["extract", "probe", "mitigate", "judge", "report", "all"])
+    ap.add_argument("stage", choices=["extract", "probe", "mitigate", "judge", "agree", "report", "all"])
     ap.add_argument("--variant", default="orig", choices=list(VARIANTS))
     ap.add_argument("--variants", nargs="+", default=["orig", "abl", "huihui"], help="for probe / all")
     ap.add_argument("--tag", default="qwen2.5-7b")
@@ -428,8 +468,11 @@ def main():
     ap.add_argument("--redo", nargs="*", default=[], help="mitigate: discard existing rows for these steer "
                     "names (and their judgments) and generate them again, e.g. --redo rot_topk")
     ap.add_argument("--max-new-tokens", type=int, default=200)
-    ap.add_argument("--judge", default="gemini", choices=["gemini", "hf"])
-    ap.add_argument("--judge-model", default=None)
+    ap.add_argument("--judge", default="hf", choices=["gemini", "hf"],
+                    help="hf = local model on the GPU (main judge); gemini = reference judge on a --sample")
+    ap.add_argument("--judge-model", default=None, help="default: Qwen/Qwen3-8B (hf) or GEMINI_MODEL (gemini)")
+    ap.add_argument("--sample", type=int, default=None, help="judge: only this many rows (fixed random subset)")
+    ap.add_argument("--reference", default="gemini", help="agree: the judge to compare --judge against")
     a = ap.parse_args()
 
     if a.stage == "extract":
@@ -440,6 +483,8 @@ def main():
         cmd_mitigate(a, a.variant)
     elif a.stage == "judge":
         cmd_judge(a, a.variant)
+    elif a.stage == "agree":
+        cmd_agree(a)
     elif a.stage == "report":
         cmd_report(a)
     else:

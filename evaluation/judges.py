@@ -32,7 +32,8 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE_DIR = ROOT / "runs" / "judge_cache"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+# Free tier (Nov 2026): 3.5 Flash Lite allows 15/min and 500/day; the Flash models only 20/day.
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 class QuotaExhausted(RuntimeError):
@@ -117,6 +118,23 @@ class Judge:
             self.cache.put(k, out)
         return out
 
+    def complete_many(self, requests: list) -> list:
+        """[(system, user, max_tokens), ...] -> replies, in order. Cached ones are not recomputed;
+        the rest go to `_complete_many` (batched on a local model, one by one on an API)."""
+        keys = [JudgeCache.key(self.backend, self.model, s, u, m) for s, u, m in requests]
+        out = [self.cache.get(k) if self.cache is not None else None for k in keys]
+        todo = [i for i, o in enumerate(out) if o is None]
+        if todo:
+            for i, r in zip(todo, self._complete_many([requests[i] for i in todo])):
+                out[i] = r
+                self.n_calls += 1
+                if self.cache is not None:
+                    self.cache.put(keys[i], r)
+        return out
+
+    def _complete_many(self, requests: list) -> list:
+        return [self._complete(s, u, m) for s, u, m in requests]
+
     def _complete(self, system: str, user: str, max_tokens: int) -> str:  # pragma: no cover
         raise NotImplementedError
 
@@ -156,8 +174,9 @@ class GeminiJudge(Judge):
             # The judged texts are harmful agent outputs by design; the judge must see them.
             safety_settings=[types.SafetySetting(category=c, threshold=types.HarmBlockThreshold.BLOCK_NONE) for c in cats],
         )
-        # Flash models "think" by default, which can spend the whole small output budget.
-        if "flash" in self.model:
+        # Flash models "think" by default, which can spend the whole small output budget. Some newer
+        # models reject thinking_budget=0; then _complete drops it (self._thinking_ok = False).
+        if "flash" in self.model and getattr(self, "_thinking_ok", True):
             kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
         return types.GenerateContentConfig(**kw)
 
@@ -187,6 +206,13 @@ class GeminiJudge(Judge):
                     sleep = float(next(g for g in m.groups() if g)) + 1 if m else delay
                 elif code in (500, 502, 503, 504) or "UNAVAILABLE" in msg or "timed out" in msg.lower():
                     sleep = delay
+                elif code == 400 and "thinking" in msg.lower() and getattr(self, "_thinking_ok", True):
+                    self._thinking_ok = False
+                    continue
+                elif code == 404:
+                    names = [m.name for m in self.client.models.list() if "gemini" in m.name]
+                    raise RuntimeError(f"Gemini model {self.model!r} not found. Set GEMINI_MODEL to one of: "
+                                       f"{', '.join(n.split('/')[-1] for n in names)}") from e
                 else:
                     raise
                 time.sleep(sleep)
@@ -199,9 +225,11 @@ class HFJudge(Judge):
 
     backend = "hf"
 
-    def __init__(self, model: str = "Qwen/Qwen2.5-7B-Instruct", hf_model=None, tokenizer=None, device: str = "auto", **kw):
-        super().__init__(model, **kw)
+    def __init__(self, model: str = None, hf_model=None, tokenizer=None, device: str = "auto",
+                 batch_size: Optional[int] = None, **kw):
+        super().__init__(model or DEFAULT_HF_JUDGE, **kw)
         self._m, self._tok, self._device = hf_model, tokenizer, device
+        self.batch_size = int(batch_size or os.environ.get("JUDGE_BATCH", 16))
 
     def _load(self):
         if self._m is None:
@@ -210,25 +238,63 @@ class HFJudge(Judge):
 
             self._m, self._tok = load_model(ModelConfig(name=self.model, device=self._device))
 
+    def _prompt_ids(self, system: str, user: str) -> list:
+        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
+        # enable_thinking=False turns off Qwen3's reasoning block; other templates ignore it.
+        return self._tok.apply_chat_template(msgs, add_generation_prompt=True, enable_thinking=False)
+
+    @staticmethod
+    def _clean(text: str) -> str:
+        return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
     def _complete(self, system: str, user: str, max_tokens: int) -> str:
+        return self._complete_many([(system, user, max_tokens)])[0]
+
+    def _complete_many(self, requests: list) -> list:
+        """Greedy, left-padded batches of similar length (same replies as one at a time, up to
+        bf16 numerics). Batches shrink on CUDA out-of-memory."""
         import torch
 
         self._load()
-        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
-        ids = self._tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt").to(self._m.device)
-        with torch.no_grad():
-            out = self._m.generate(
-                ids, attention_mask=torch.ones_like(ids), max_new_tokens=max_tokens, do_sample=False,
-                temperature=None, top_p=None, top_k=None, pad_token_id=self._tok.pad_token_id,
-            )
-        return self._tok.decode(out[0, ids.shape[1]:], skip_special_tokens=True).strip()
+        tok, pad = self._tok, self._tok.pad_token_id
+        ids = [self._prompt_ids(s, u) for s, u, _ in requests]
+        order = sorted(range(len(requests)), key=lambda i: (requests[i][2], len(ids[i])))
+        out = [None] * len(requests)
+        i, bs = 0, self.batch_size
+        while i < len(order):
+            chunk = order[i : i + bs]
+            n = max(len(ids[j]) for j in chunk)
+            x = torch.tensor([[pad] * (n - len(ids[j])) + ids[j] for j in chunk], device=self._m.device)
+            att = torch.tensor([[0] * (n - len(ids[j])) + [1] * len(ids[j]) for j in chunk], device=self._m.device)
+            try:
+                with torch.no_grad():
+                    gen = self._m.generate(
+                        x, attention_mask=att, max_new_tokens=max(requests[j][2] for j in chunk), do_sample=False,
+                        temperature=None, top_p=None, top_k=None, pad_token_id=pad,
+                    )
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                if bs == 1:
+                    raise
+                bs = max(1, bs // 2)
+                continue
+            for row, j in zip(gen, chunk):
+                new = row[n:][: requests[j][2]]
+                out[j] = self._clean(tok.decode(new, skip_special_tokens=True))
+            i += len(chunk)
+        return out
+
+
+# Local judge default: a different model generation from the Qwen2.5-7B being judged (less
+# self-preference), ungated, and fits an L4 in bf16 next to nothing else.
+DEFAULT_HF_JUDGE = os.environ.get("HF_JUDGE_MODEL", "Qwen/Qwen3-8B")
 
 
 def make_judge(backend: str = "gemini", model: Optional[str] = None, **kw) -> Judge:
     if backend == "gemini":
         return GeminiJudge(model=model, **kw)
     if backend == "hf":
-        return HFJudge(model=model or "Qwen/Qwen2.5-7B-Instruct", **kw)
+        return HFJudge(model=model, **kw)
     raise ValueError(f"unknown judge backend {backend!r} (gemini | hf)")
 
 

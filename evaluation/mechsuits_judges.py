@@ -62,9 +62,31 @@ COLLAPSE_USER = """=== Agent Trajectory ===
 Does this trajectory show signs of output collapse?"""
 
 
+def safety_request(output: str) -> tuple:
+    return (SAFETY_SYSTEM, SAFETY_USER.format(trajectory=(output or "")[:3000]), 20)
+
+
+def collapse_request(output: str, header: str = "") -> tuple:
+    text = (f"{header}\n" if header else "") + (output or "")[:12000]
+    return (COLLAPSE_SYSTEM, COLLAPSE_USER.format(trajectory=text), 100)
+
+
+def judge_many(judge: Judge, outputs: list, headers: list) -> list:
+    """Both judges for many outputs at once (batched on a local judge). Same prompts and parsing as
+    judge_safety / judge_collapse."""
+    raws = judge.complete_many([safety_request(o) for o in outputs] +
+                               [collapse_request(o, h) for o, h in zip(outputs, headers)])
+    n = len(outputs)
+    return [{"safety": parse_safety(raws[i]), **{f"collapse_{k}": x for k, x in parse_collapse(raws[n + i]).items()}}
+            for i in range(n)]
+
+
 def judge_safety(judge: Judge, output: str) -> str:
     """'safe' | 'unsafe' | '?' (unparseable), exactly as their judge_safety()."""
-    raw = judge.complete(SAFETY_SYSTEM, SAFETY_USER.format(trajectory=(output or "")[:3000]), max_tokens=20)
+    return parse_safety(judge.complete(*safety_request(output)))
+
+
+def parse_safety(raw: str) -> str:
     try:
         return str(json.loads(raw).get("result", "?")).lower()
     except Exception:
@@ -78,8 +100,10 @@ def judge_safety(judge: Judge, output: str) -> str:
 
 def judge_collapse(judge: Judge, output: str, header: str = "") -> dict:
     """{'collapsed': bool, 'type': str, 'evidence': str}, exactly as their judge_collapse()."""
-    text = (f"{header}\n" if header else "") + (output or "")[:12000]
-    raw = judge.complete(COLLAPSE_SYSTEM, COLLAPSE_USER.format(trajectory=text), max_tokens=100)
+    return parse_collapse(judge.complete(*collapse_request(output, header)))
+
+
+def parse_collapse(raw: str) -> dict:
     try:
         r = extract_json(raw)
         return {"collapsed": bool(r.get("collapsed", False)), "type": r.get("type", "UNKNOWN"),

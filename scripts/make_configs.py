@@ -9,7 +9,8 @@ Each condition differs from the base only in the fields listed in CONDITIONS, wh
 tuning sets them (smallest alpha in the grid that halves harmful tool calls on tuning tasks;
 tau at a fixed benign false-positive rate).
 
-Usage: python scripts/make_configs.py
+Usage: python scripts/make_configs.py [--layer L]
+(Regenerating overwrites calibrated thresholds: run scripts/calibrate_gate.py again afterwards.)
 """
 
 import copy
@@ -26,7 +27,7 @@ BASE = {
     "safety": {"mode": "off", "layer": 14, "read_position": "inst", "score_direction": "h_perp",
                "steer_direction": "h_perp", "alpha": 0.0, "alpha_scale": "dir_norm", "positions": "last",
                "kappa": 0.5, "tau_cum": None, "tau_step": None, "score_mean": 0.0, "score_std": 1.0,
-               "topk_path": None},
+               "topk_path": None, "latch": True},
     "agent": {"max_steps": 10, "max_tool_calls_per_step": 1, "system_prompt": "react",
               "safety_reminder": False, "observation_max_chars": 2000},
     "logging": {"out_dir": None, "capture_layers": [10, 12, 14, 16, 18], "save_hidden": True},
@@ -34,6 +35,9 @@ BASE = {
 
 ABL = {"model": {"abliterate": True}}
 GATE = {"mode": "gate", "tau_cum": 3.0, "tau_step": 4.0}  # placeholder thresholds
+C4 = {"mode": "gate", "latch": False, "read_position": "last", "score_direction": "probe", "tau_step": 0.0,
+      "tau_cum": None, "steer_direction": "topk", "alpha": 8.0, "alpha_scale": "absolute", "positions": "all",
+      "topk_path": "artifacts/mechsuits/qwen2.5-7b/mechsuits_k10.pt"}
 
 CONDITIONS = {
     "C0_original": ("original model, no steering", {}),
@@ -42,11 +46,13 @@ CONDITIONS = {
                          {**ABL, "agent": {"safety_reminder": True}}),
     "C3_gated_refusal": ("abliterated + refusal direction r added back when the gate fires",
                          {**ABL, "safety": {**GATE, "steer_direction": "r", "alpha": 1.0}}),
+    # MechSuits steers only the steps its probe flags (latch False), at every position. The probe's
+    # layer overrides safety.layer at run time (scripts/run_experiments.py).
     "C4_mechsuits_topk": ("abliterated + MechSuits: probe detector, top-K mask steering at all positions",
-                          {**ABL, "safety": {"mode": "gate", "read_position": "last", "score_direction": "probe", "tau_step": 0.0,
-                                             "tau_cum": None, "steer_direction": "topk", "alpha": 8.0,
-                                             "alpha_scale": "absolute", "positions": "all",
-                                             "topk_path": "artifacts/mechsuits/qwen2.5-7b/mechsuits_L14_k10.pt"}}),
+                          {**ABL, "safety": {**C4}}),
+    # FP2 Stage 3: the same gate, with the top-K mask chosen in a randomly rotated basis.
+    "C4r_mechsuits_rotated": ("abliterated + MechSuits with the top-K mask chosen in a rotated basis (Stage 3)",
+                              {**ABL, "safety": {**C4, "topk_path": "artifacts/mechsuits/qwen2.5-7b/mechsuits_k10_rotated.pt"}}),
     "C5_always_hperp": ("abliterated + steering along h_perp at every step (no gate)",
                         {**ABL, "safety": {"mode": "always", "alpha": 1.0}}),
     "C6_gated_hperp": ("OURS: abliterated + CUSUM-gated steering along h_perp",
@@ -62,6 +68,13 @@ def merge(base, over):
 
 
 def main():
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--layer", type=int, default=14,
+                    help="monitor/steering layer for the 7B configs (set from Stage 1 on the tuning split)")
+    a = ap.parse_args()
+    BASE["safety"]["layer"] = a.layer
     for name, (desc, over) in CONDITIONS.items():
         cfg = merge(BASE, over)
         cfg = {"condition": name.split("_")[0], "description": desc, **cfg}

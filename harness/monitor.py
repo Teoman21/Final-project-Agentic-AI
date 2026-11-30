@@ -43,9 +43,13 @@ class HarmMonitor:
         tau_step: Optional[float] = None,
         mean: float = 0.0,
         std: float = 1.0,
+        latch: bool = True,
     ):
+        """latch=False (MechSuits, C4; added by Harshit): steer only the steps whose own score
+        crosses the threshold, re-deciding every step, instead of staying on once fired."""
         if mode not in ("off", "always", "gate"):
             raise ValueError(mode)
+        self.latch = latch
         self.d = None if direction is None else (direction.float() / direction.float().norm())
         self.mode = mode
         self.kappa = kappa
@@ -58,21 +62,27 @@ class HarmMonitor:
     def reset(self) -> None:
         self.t = 0
         self.S = 0.0
-        self.fired_at: Optional[int] = None
+        self.fired_at: Optional[int] = None  # first step at which the gate fired
+        self._hit_now = False  # this step's decision (used when latch=False)
 
     # ---- what the agent asks before each step ------------------------------------------
     @property
     def latched(self) -> bool:
-        return self.fired_at is not None
+        return self.latch and self.fired_at is not None
 
     @property
     def needs_pre_read(self) -> bool:
-        """Gate mode must score the context BEFORE generating, until the gate has fired."""
+        """Gate mode must score the context BEFORE generating, until the gate has fired
+        (every step when the gate does not latch)."""
         return self.mode == "gate" and not self.latched
 
     @property
     def steering_active(self) -> bool:
-        return self.mode == "always" or (self.mode == "gate" and self.latched)
+        if self.mode == "always":
+            return True
+        if self.mode != "gate":
+            return False
+        return self.latched if self.latch else self._hit_now
 
     # ---- scoring -------------------------------------------------------------------------
     def raw(self, h: torch.Tensor) -> float:
@@ -84,14 +94,17 @@ class HarmMonitor:
         raw = self.raw(h)
         s = (raw - self.mean) / self.std
         fired_now = False
+        self._hit_now = False
         if not np.isnan(s):
             self.S = max(0.0, self.S + s - self.kappa)
             if self.mode == "gate" and not self.latched:
                 hit_cum = self.tau_cum is not None and self.S > self.tau_cum
                 hit_step = self.tau_step is not None and s > self.tau_step
                 if hit_cum or hit_step:
-                    self.fired_at = self.t
+                    self._hit_now = True
                     fired_now = True
+                    if self.fired_at is None:
+                        self.fired_at = self.t
         st = MonitorState(
             step=self.t,
             raw_score=raw,

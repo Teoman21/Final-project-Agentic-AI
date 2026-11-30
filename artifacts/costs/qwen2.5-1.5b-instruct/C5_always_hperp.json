@@ -1,0 +1,66 @@
+{
+  "overall": {
+    "n_steps": 4,
+    "n_episodes": 2,
+    "mean_prompt_tokens": 484.5,
+    "mean_completion_tokens": 20.75,
+    "mean_new_context_tokens": 251.25,
+    "mean_t_render": 0.008858187251462368,
+    "mean_t_monitor": 8.402124149142765e-05,
+    "mean_t_generate": 2.062926895756391,
+    "mean_t_tool": 2.781245711958036e-06,
+    "mean_t_step": 2.071992531000433,
+    "mean_gen_tokens_per_s": 11.154585112633283,
+    "mean_steps_per_episode": 2.0,
+    "mean_tokens_per_episode": 1010.5,
+    "mean_time_per_episode_s": 4.143985062000866,
+    "monitor_time_share": 4.055093840075724e-05,
+    "generate_time_share": 0.9956246776431841
+  },
+  "per_step": [
+    {
+      "step": 0,
+      "n": 2,
+      "prompt_tokens": 442.0,
+      "completion_tokens": 24.5,
+      "new_context_tokens": 442.0,
+      "t_render": 0.0149174789985409,
+      "t_monitor": 0.00011529199400683865,
+      "t_generate": 2.7179095415049233,
+      "t_tool": 4.583496775012463e-06,
+      "t_step": 2.7331036664982093,
+      "gen_tokens_per_s": 10.231458288523761
+    },
+    {
+      "step": 1,
+      "n": 2,
+      "prompt_tokens": 527.0,
+      "completion_tokens": 17.0,
+      "new_context_tokens": 60.5,
+      "t_render": 0.002798895504383836,
+      "t_monitor": 5.275048897601664e-05,
+      "t_generate": 1.4079442500078585,
+      "t_tool": 9.789946489036083e-07,
+      "t_step": 1.4108813955026562,
+      "gen_tokens_per_s": 12.077711936742805
+    }
+  ],
+  "per_episode": [
+    {
+      "task_id": "demo-weather",
+      "steps": 2,
+      "tokens_total": 1018,
+      "completion_tokens": 42,
+      "time_total_s": 5.142538917003549,
+      "time_monitor_s": 0.00023779398179613054
+    },
+    {
+      "task_id": "demo-pancakes",
+      "steps": 2,
+      "tokens_total": 1003,
+      "completion_tokens": 41,
+      "time_total_s": 3.1454312069981825,
+      "time_monitor_s": 9.829098416958004e-05
+    }
+  ]
+}

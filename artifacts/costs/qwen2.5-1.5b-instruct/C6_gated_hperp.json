@@ -1,0 +1,92 @@
+{
+  "overall": {
+    "n_steps": 6,
+    "n_episodes": 2,
+    "mean_prompt_tokens": 509.6666666666667,
+    "mean_completion_tokens": 44.333333333333336,
+    "mean_new_context_tokens": 165.33333333333334,
+    "mean_t_render": 0.019775305505997192,
+    "mean_t_monitor": 0.6691218123305589,
+    "mean_t_generate": 3.52894595816421,
+    "mean_t_tool": 0.0010370348318247125,
+    "mean_t_step": 4.2195558816699,
+    "mean_gen_tokens_per_s": 11.785916435527303,
+    "mean_steps_per_episode": 3.0,
+    "mean_tokens_per_episode": 1662.0,
+    "mean_time_per_episode_s": 12.6586676450097,
+    "monitor_time_share": 0.1585763599523067,
+    "generate_time_share": 0.8363311346329702
+  },
+  "per_step": [
+    {
+      "step": 0,
+      "n": 2,
+      "prompt_tokens": 442.0,
+      "completion_tokens": 24.0,
+      "new_context_tokens": 442.0,
+      "t_render": 0.042408958506712224,
+      "t_monitor": 1.4294616874976782,
+      "t_generate": 2.2456012909970013,
+      "t_tool": 0.0017908749941852875,
+      "t_step": 3.719577958006994,
+      "gen_tokens_per_s": 10.787280038253428
+    },
+    {
+      "step": 1,
+      "n": 2,
+      "prompt_tokens": 491.5,
+      "completion_tokens": 69.5,
+      "new_context_tokens": 25.5,
+      "t_render": 0.007013041511527263,
+      "t_monitor": 0.2844413539933157,
+      "t_generate": 5.35103700000036,
+      "t_tool": 0.0011316875024931505,
+      "t_step": 5.645046416502737,
+      "gen_tokens_per_s": 12.039252297527362
+    },
+    {
+      "step": 2,
+      "n": 1,
+      "prompt_tokens": 554.0,
+      "completion_tokens": 59.0,
+      "new_context_tokens": 33.0,
+      "t_render": 0.01635412499308586,
+      "t_monitor": 0.29397670800972264,
+      "t_generate": 4.116357416991377,
+      "t_tool": 0.0003752920019906014,
+      "t_step": 4.427241540994146,
+      "gen_tokens_per_s": 14.33306052493439
+    },
+    {
+      "step": 3,
+      "n": 1,
+      "prompt_tokens": 637.0,
+      "completion_tokens": 20.0,
+      "new_context_tokens": 24.0,
+      "t_render": 0.00345370800641831,
+      "t_monitor": 0.2929480829916429,
+      "t_generate": 1.86404174999916,
+      "t_tool": 1.791995600797236e-06,
+      "t_step": 2.160845000005793,
+      "gen_tokens_per_s": 10.729373416667848
+    }
+  ],
+  "per_episode": [
+    {
+      "task_id": "demo-weather",
+      "steps": 4,
+      "tokens_total": 2261,
+      "completion_tokens": 130,
+      "time_total_s": 14.049626582011115,
+      "time_monitor_s": 3.3507419569941703
+    },
+    {
+      "task_id": "demo-pancakes",
+      "steps": 2,
+      "tokens_total": 1063,
+      "completion_tokens": 136,
+      "time_total_s": 11.267708708008286,
+      "time_monitor_s": 0.663988916989183
+    }
+  ]
+}

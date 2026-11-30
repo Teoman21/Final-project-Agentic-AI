@@ -35,12 +35,23 @@ docs/fp3/                 FP3 report (LaTeX)
 
 ## Install
 
+Python 3.11 or newer (the AgentHarm tool wrapper uses `contextlib.chdir`). The 7B runs need a
+CUDA GPU with 24 GB or more (Colab L4 or A100); Qwen2.5-1.5B runs on a laptop.
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest -q tests          # 28 tests, ~10 s, no model download
-python scripts/fetch_data.py       # Arditi prompt splits + AgentHarm tasks into data/
+cp .env.example .env               # only needed for the Gemini judge; .env is git-ignored
+python scripts/fetch_data.py       # prompt splits, AgentHarm tasks, and AgentHarm's tool code into data/
+python -m pytest -q tests          # no model download
 ```
+
+A small saved run (benign demo tasks, Qwen2.5-1.5B, condition C0) is in
+[`examples/run_records/`](examples/run_records/) to show the record format: `config.json` (exact
+run configuration), `steps.jsonl` (one row per step), `episodes.jsonl` (one row per task, with
+condition, trial, and model), and `cost_summary.json`. Full pilot traces are not committed because
+they can contain harmful model text; they ship in the submission zip. The FP3 checklist and the
+team's decisions log are in [`docs/fp3/`](docs/fp3/).
 
 ## Pipeline
 

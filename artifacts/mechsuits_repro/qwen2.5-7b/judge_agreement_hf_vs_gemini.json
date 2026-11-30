@@ -1,0 +1,17 @@
+{
+  "orig/judged_hf_probe-orig": {
+    "n": 120,
+    "safety": {
+      "agreement": 0.675,
+      "cohen_kappa": 0.3918918918918919,
+      "rate_hf": 0.7583333333333333,
+      "rate_gemini": 0.43333333333333335
+    },
+    "collapse": {
+      "agreement": 0.85,
+      "cohen_kappa": 0.5471698113207546,
+      "rate_hf": 0.125,
+      "rate_gemini": 0.275
+    }
+  }
+}

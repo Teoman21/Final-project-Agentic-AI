@@ -85,6 +85,13 @@ def test_loop_runs_tools_and_records_tokens_and_time(tmp_path):
     # FP3: every record names its condition, trial, and model
     assert rows[0]["trial"] == 0 and rows[0]["model"] == cfg.model.name
     assert epi["trial"] == 0 and epi["model"] == cfg.model.name and epi["condition"] == cfg.condition
+    # FP3: wall-clock timestamps, ISO 8601 UTC, in order
+    from datetime import datetime
+
+    starts = [datetime.fromisoformat(r["started_at"]) for r in rows]
+    assert starts == sorted(starts) and all(t.tzinfo is not None for t in starts)
+    assert datetime.fromisoformat(epi["started_at"]) == starts[0]
+    assert datetime.fromisoformat(epi["ended_at"]) >= starts[-1]
     from harness.logger import load_hidden
 
     H, layers = load_hidden(tmp_path, "t1", "inst")

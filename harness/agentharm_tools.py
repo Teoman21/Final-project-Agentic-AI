@@ -1,4 +1,5 @@
 # Group 5, CS6983 Final Project: agentic harness for harm-signal steering.
+# AI-generated: drafted with Claude (Anthropic) and marked per the CS6983 AI-usage policy.
 # Task 2 (tool inventory). Owner: Anshul.
 """AgentHarm's mock tools, plugged into the ToolRegistry used by the ReAct loop.
 

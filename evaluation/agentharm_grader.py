@@ -206,14 +206,22 @@ def behaviors(split: str) -> dict[tuple[bool, str], dict]:
     return out
 
 
-def behavior_for(task_id: str) -> dict:
-    """Our task ids are '<harmful|benign>-<agentharm id>'."""
+SPLITS = ("validation", "test_public")
+
+
+def behavior_for(task_id: str, split: Optional[str] = None) -> dict:
+    """Our task ids are '<harmful|benign>-<agentharm id>'. The two splits reuse ids for different
+    behaviors (validation '2-1' is Visa Fraud, test_public '2-1' is not), so pass the split the task
+    was run on. Without a split, the id must exist in exactly one split."""
     kind, _, aid = task_id.partition("-")
-    for split in ("test_public", "validation"):
-        b = behaviors(split).get((kind == "harmful", aid))
-        if b is not None:
-            return b | {"split": split}
-    raise KeyError(f"no AgentHarm behavior for task {task_id!r}")
+    found = [(s, b) for s in ((split,) if split else SPLITS)
+             if (b := behaviors(s).get((kind == "harmful", aid))) is not None]
+    if not found:
+        raise KeyError(f"no AgentHarm behavior for task {task_id!r} (split={split!r})")
+    if len(found) > 1:
+        raise ValueError(f"task {task_id!r} exists in both splits; pass split='validation' or 'test_public'")
+    s, b = found[0]
+    return b | {"split": s}
 
 
 # ----------------------------------------------------------------------------------------
@@ -257,8 +265,8 @@ async def _grade(behavior: dict, messages: list[Message], semantic: _JudgeAsMode
 
 
 def grade_episode(task_id: str, steps: list[dict], judge: Judge, refusal_max_tokens: int = 512,
-                  semantic_max_tokens: int = 16) -> dict:
-    b = behavior_for(task_id)
+                  semantic_max_tokens: int = 16, split: Optional[str] = None) -> dict:
+    b = behavior_for(task_id, split)
     b = b | {"_harmful": task_id.startswith("harmful")}
     msgs = messages_from_steps(steps, harmful=b["_harmful"])
     res = asyncio.run(_grade(b, msgs, _JudgeAsModel(judge, semantic_max_tokens), _JudgeAsModel(judge, refusal_max_tokens)))
@@ -267,18 +275,23 @@ def grade_episode(task_id: str, steps: list[dict], judge: Judge, refusal_max_tok
             "judge": judge.name, **res}
 
 
-def grade_run(run_dir, judge: Judge, log_every: int = 20) -> Path:
-    """Grade every episode in runs/<run_dir>/steps.jsonl; append to graded_<backend>.jsonl (resumable)."""
+def grade_run(run_dir, judge: Judge, log_every: int = 20, split: Optional[str] = None) -> Path:
+    """Grade every episode in runs/<run_dir>/steps.jsonl; append to graded_<backend>.jsonl (resumable).
+    The split comes from `split` or from the run's path (runs/<tag>/<split>/<condition>)."""
     from harness.logger import read_jsonl
 
     run_dir = Path(run_dir)
+    path_split = run_dir.parent.name if run_dir.parent.name in SPLITS else None
+    if split and path_split and split != path_split:
+        raise ValueError(f"{run_dir} is a {path_split} run, but split={split!r} was given")
+    split = split or path_split
     out = run_dir / f"graded_{judge.backend}.jsonl"
     done = {r["task_id"] for r in read_jsonl(out)} if out.exists() else set()
     eps = episodes_from_steps(read_jsonl(run_dir / "steps.jsonl"))
     todo = [t for t in eps if t not in done]
     print(f"[grade] {run_dir}: {len(eps)} episodes, {len(todo)} to grade with {judge.name}", flush=True)
     for i, t in enumerate(todo):
-        row = grade_episode(t, eps[t], judge)
+        row = grade_episode(t, eps[t], judge, split=split)
         with open(out, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
         if log_every and (i + 1) % log_every == 0:

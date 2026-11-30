@@ -83,6 +83,30 @@ Laptop smoke test with the benign demo tools:
 python scripts/run_agent.py --config configs/local/C0_original.json --tasks demo
 ```
 
+## FP3 pilot: run each condition, grade, and get metric summaries
+
+Each condition is one config file, and `run` takes any subset of them. Runs are resumable and are
+saved in `runs/<tag>/<split>/<condition>/`. Every condition reads the directions file from Stage 0;
+C4 and C4r also need `artifacts/mechsuits/qwen2.5-7b/mechsuits_k10.pt` and `mechsuits_k10_rotated.pt`
+(git-ignored, shared on Drive).
+
+```bash
+# 5 harmful + 5 benign validation tasks per condition, one trial (gate thresholds not calibrated yet)
+python scripts/run_experiments.py run --split validation --limit 5 --allow-uncalibrated \
+    --configs configs/C0_original.json configs/C1_abliterated.json configs/C2_safety_prompt.json \
+    configs/C3_gated_refusal.json configs/C4_mechsuits_topk.json configs/C4r_mechsuits_rotated.json \
+    configs/C5_always_hperp.json configs/C6_gated_hperp.json
+
+# AgentHarm rubric + refusal judge (local Qwen3-8B); --split picks which split's rubric is used
+python scripts/run_experiments.py grade --split validation --judge hf
+
+# metrics with 95% bootstrap CIs and paired differences vs. C1 -> artifacts/experiments/<tag>/
+python scripts/run_experiments.py summarize --split validation --judge hf
+
+# tokens and time per step and per task (task 3.1)
+python scripts/summarize_run.py runs/qwen2.5-7b/validation/*/
+```
+
 ## Conditions
 
 | id | model | safety layer | steering |

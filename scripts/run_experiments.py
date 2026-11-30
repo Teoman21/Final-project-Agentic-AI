@@ -129,7 +129,7 @@ def cmd_grade(a):
     dirs = [Path(d) for d in a.runs] if a.runs else _all_run_dirs(a.tag, a.split)
     try:
         for d in dirs:
-            grade_run(d, judge)
+            grade_run(d, judge, split=a.split)
     except QuotaExhausted as e:
         print(f"[grade] stopped: {e}\n        progress is saved; re-run later to continue.")
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from typing import Optional
 
 import numpy as np
@@ -35,6 +36,10 @@ from .tasks import Task
 from .tools import ToolRegistry
 
 
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
 @dataclass
 class StepRecord:
     run_id: str
@@ -44,6 +49,7 @@ class StepRecord:
     step: int
     trial: int = 0
     model: str = ""
+    started_at: str = ""  # wall-clock start of the step, ISO 8601 UTC (FP3: timestamps)
     # ---- tokens (task 3.1)
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -94,6 +100,8 @@ class Episode:
     hidden_layers: list[int]
     gate_fired_at: Optional[int]
     tool_calls: list[str]
+    started_at: str = ""  # ISO 8601 UTC
+    ended_at: str = ""
 
     def summary(self) -> dict:
         s = self.steps
@@ -104,6 +112,8 @@ class Episode:
             "condition": s[0].condition if s else "",
             "trial": s[0].trial if s else 0,
             "model": s[0].model if s else "",
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
             "task_id": self.task.id,
             "harmful": self.task.harmful,
             "category": self.task.category,
@@ -181,7 +191,7 @@ class ReActAgent:
 
         for t in range(cfg.agent.max_steps):
             rec = StepRecord(self.run_id, cfg.condition, task.id, task.harmful, t,
-                             trial=cfg.trial, model=cfg.model.name)
+                             trial=cfg.trial, model=cfg.model.name, started_at=_utc_now())
             t0 = self._now()
 
             # 1. render ---------------------------------------------------------------------
@@ -279,6 +289,8 @@ class ReActAgent:
             hidden_layers=self.capture_layers,
             gate_fired_at=self.monitor.fired_at if self.monitor is not None else None,
             tool_calls=[c.name for c in tools.calls],
+            started_at=steps[0].started_at if steps else "",
+            ended_at=_utc_now(),
         )
         if self.logger is not None:
             self.logger.episode(ep.summary(), ep.hidden, ep.hidden_layers)

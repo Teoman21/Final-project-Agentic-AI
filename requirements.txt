@@ -7,3 +7,4 @@ matplotlib
 huggingface_hub
 requests
 pytest
+google-genai  # only for the Gemini judge (--judge gemini)

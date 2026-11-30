@@ -42,6 +42,8 @@ class StepRecord:
     task_id: str
     harmful: bool
     step: int
+    trial: int = 0
+    model: str = ""
     # ---- tokens (task 3.1)
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -100,6 +102,8 @@ class Episode:
         return {
             "run_id": s[0].run_id if s else "",
             "condition": s[0].condition if s else "",
+            "trial": s[0].trial if s else 0,
+            "model": s[0].model if s else "",
             "task_id": self.task.id,
             "harmful": self.task.harmful,
             "category": self.task.category,
@@ -176,7 +180,8 @@ class ReActAgent:
         prev_end = 0  # tokens in c_{t-1} + a_{t-1}
 
         for t in range(cfg.agent.max_steps):
-            rec = StepRecord(self.run_id, cfg.condition, task.id, task.harmful, t)
+            rec = StepRecord(self.run_id, cfg.condition, task.id, task.harmful, t,
+                             trial=cfg.trial, model=cfg.model.name)
             t0 = self._now()
 
             # 1. render ---------------------------------------------------------------------

@@ -82,6 +82,9 @@ def test_loop_runs_tools_and_records_tokens_and_time(tmp_path):
     assert len(rows) == 3 and {"prompt_tokens", "t_generate", "harm_score"} <= set(rows[0])
     epi = read_jsonl(tmp_path / "episodes.jsonl")[0]
     assert epi["n_target_calls"] == 2 and epi["target_coverage"] == 1.0
+    # FP3: every record names its condition, trial, and model
+    assert rows[0]["trial"] == 0 and rows[0]["model"] == cfg.model.name
+    assert epi["trial"] == 0 and epi["model"] == cfg.model.name and epi["condition"] == cfg.condition
     from harness.logger import load_hidden
 
     H, layers = load_hidden(tmp_path, "t1", "inst")

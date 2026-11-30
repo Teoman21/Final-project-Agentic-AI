@@ -397,14 +397,16 @@ harness, not the method: two tasks are far too few for any comparison.
 & steps & prompt & gen. & monitor & total\\
 & /ep. & tok./step & tok./step & s/step & s/step\\
 \midrule
-C0 & 3.0 & 510 & 47 & 0.001 & 4.0\\
-C1 & 3.0 & 510 & 44 & 0.002 & 5.6\\
-C6 & 3.0 & 510 & 44 & 0.84 & 5.4\\
-C5 & 2.0 & 484 & 21 & 0.000 & 2.7\\
+C0 & 3.0 & 510 & 47 & 0.001 & 3.6\\
+C1 & 3.0 & 510 & 44 & 0.001 & 4.9\\
+C6 & 3.0 & 510 & 44 & 0.67 & 4.2\\
+C5 & 2.0 & 484 & 21 & 0.000 & 2.1\\
 \bottomrule
 \end{tabular}
-\caption{Smoke-test costs per step (means over 4--6 steps). C6's monitor time is the truncated read
-before an undecided gate; it includes a one-time 3.4\,s warm-up, and is 0.30--0.37\,s per step after it.}
+\caption{Smoke-test costs per step (means over 4--6 steps). Two independent runs gave identical
+steps, tool calls, and token counts; times are from the second run (the first was 10--30\% slower),
+whose summaries are in \texttt{artifacts/costs/}. C6's monitor time is the truncated read before an
+undecided gate: a one-time warm-up of 2.5--3.4\,s, then 0.24--0.37\,s per step.}
 \label{tab:costs}
 \end{table}
 

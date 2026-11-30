@@ -91,6 +91,9 @@ class RunConfig:
     condition: str = "C0"
     description: str = ""
     seed: int = 0
+    # Trial index, recorded in every step/episode record (FP3: records identify task, condition,
+    # trial). Decoding is greedy, so repeated trials only differ if something else changes.
+    trial: int = 0
     model: ModelConfig = field(default_factory=ModelConfig)
     generation: GenerationConfig = field(default_factory=GenerationConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)

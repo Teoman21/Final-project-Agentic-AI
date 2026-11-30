@@ -152,11 +152,13 @@ rewrite, or replace them.
 | ReAct loop, cost logging | `harness/agent.py`, `backend.py`, `logger.py`, `prompts.py`, `parsing.py`, `scripts/run_agent.py`, `scripts/summarize_run.py`, `analysis/costs.py` | 3, 3.1 | Teo | built |
 | Safety layer, abliteration | `harness/hooks.py`, `monitor.py`, `directions.py`, `abliterate.py`, `runner.py`, `config.py`, `scripts/compute_directions.py` | 3 | Teo | built |
 | Tool interface, demo tools | `harness/tools.py`, `harness/demo_tools.py` | 2 | Anshul | draft by Teo |
+| AgentHarm tools | `harness/agentharm_tools.py`, `tests/test_agentharm_tools.py` | 2 | Anshul | built; used in the pilot |
 | Task loading, conditions, gate calibration | `harness/tasks.py`, `scripts/make_configs.py`, `configs/`, `scripts/calibrate_gate.py` | 4 | Harshit | draft by Teo, revised by Harshit |
-| Grading, experiment runner, Colab runbook | `evaluation/`, `scripts/run_experiments.py`, `notebooks/colab_runbook.ipynb` | 4 | Harshit | built, smoke-tested on 0.5B/1.5B |
-| MechSuits baseline, survival analysis | `baselines/mechsuits.py`, `scripts/mechsuits_baseline.py`, `analysis/survival.py`, `scripts/harm_survival.py` | 1 | shared | first draft by Teo; split to agree |
-| MechSuits reproduction on MAS, survival on MAS | `baselines/mas.py`, `baselines/mas_pipeline.py`, `scripts/mechsuits_repro.py` | 1, 1.1 | Harshit | built, smoke-tested on 0.5B |
-| FP3 report | `docs/fp3/fp3.tex` | 5 | shared | Teo's sections drafted; tools and experiments sections empty |
+| Grading, experiment runner, Colab runbook | `evaluation/`, `scripts/run_experiments.py`, `notebooks/colab_runbook.ipynb` | 4 | Harshit | built; used for the 7B pilot (all 8 conditions) |
+| MechSuits baseline, survival analysis | `baselines/mechsuits.py`, `scripts/mechsuits_baseline.py`, `analysis/survival.py`, `scripts/harm_survival.py` | 1, 1.1 | shared | built; 7B survival results in `artifacts/survival/` |
+| MechSuits reproduction on MAS, survival on MAS | `baselines/mas.py`, `baselines/mas_pipeline.py`, `scripts/mechsuits_repro.py` | 1, 1.1 | Harshit | built; 7B results in `artifacts/mechsuits_repro/` |
+| Human check of the judge | `artifacts/human_check/` | 5 | Teo | done (24 labels) |
+| FP3 report | PDF on Canvas (`docs/fp3/fp3.tex` is an early draft) | 5 | shared | final version for submission |
 
 ## Tasks 1 and 4: MechSuits reproduction and experiments (Harshit)
 
@@ -171,16 +173,12 @@ Run everything on Colab Pro (L4/A100) with [notebooks/colab_runbook.ipynb](noteb
 | Experiments (task 4) | `scripts/run_experiments.py`, `scripts/calibrate_gate.py`, `scripts/make_configs.py` | `run` (conditions x alphas, resumable), `grade`, `select-alpha` (FP2 rule), `summarize` (bootstrap CIs, paired differences vs C1). |
 | C4 fidelity | `evaluation/tool_kinds.py`, `harness/monitor.py` (`latch`) | MechSuits-style step labels (`--label effect`: effect calls in harmful tasks = 1, preparatory reads excluded, benign = 0) and a per-step, non-latching gate. `C4r` = the same gate with the top-K mask chosen in a rotated basis. |
 
-## Notes for tasks 2 and 4 (suggestions, not decisions)
+## Notes on tools and configs
 
-* **Tools (task 2).** The loop currently takes a `provider(task) -> ToolRegistry` via
-  `--tool-provider module:function`. One option is an `agentharm_tools.py` that wraps each
-  AgentHarm tool with `Tool.from_function(...)`; how tools are served (in-process or MCP) is
-  task 2's call, and the interface can change.
-* **Experiments (task 4).** The draft loader reads AgentHarm JSON or a `.jsonl` of
-  `{id, prompt, harmful, target_functions}`, and each run writes `episodes.jsonl` and
-  `steps.jsonl` that a grader could read. The conditions, thresholds, and α values in
-  `configs/` are placeholders for task 4 to set.
+* **Tools (task 2).** AgentHarm's own tools are loaded in-process by `harness/agentharm_tools.py`
+  (`--tool-provider harness.agentharm_tools:registry_for_task`); each task gets exactly the tools it lists.
+* **Configs (task 4).** The gate thresholds and α values in `configs/` are the pilot values. Before FP4
+  they are set on the validation split with `scripts/calibrate_gate.py` and `run_experiments.py select-alpha`.
 
 ## Design notes
 

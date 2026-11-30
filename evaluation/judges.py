@@ -157,6 +157,7 @@ class GeminiJudge(Judge):
         self.min_interval = 60.0 / rpm * 1.05  # small margin under the limit
         self.max_retries = max_retries
         self._last = 0.0
+        self._thinking_mode = "budget0"
 
     def _config(self, system: str, max_tokens: int):
         from google.genai import types
@@ -174,10 +175,17 @@ class GeminiJudge(Judge):
             # The judged texts are harmful agent outputs by design; the judge must see them.
             safety_settings=[types.SafetySetting(category=c, threshold=types.HarmBlockThreshold.BLOCK_NONE) for c in cats],
         )
-        # Flash models "think" by default, which can spend the whole small output budget. Some newer
-        # models reject thinking_budget=0; then _complete drops it (self._thinking_ok = False).
-        if "flash" in self.model and getattr(self, "_thinking_ok", True):
+        # Flash models "think" by default, which can spend the whole small output budget. Newer models
+        # reject thinking_budget=0 with a bare 400 INVALID_ARGUMENT, so _complete steps down this list:
+        # budget 0 -> thinking_level "minimal" -> no thinking setting (self._thinking_mode).
+        mode = self._thinking_mode if "flash" in self.model else "none"
+        if mode == "budget0":
             kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        elif mode == "minimal":
+            try:
+                kw["thinking_config"] = types.ThinkingConfig(thinking_level="minimal")
+            except Exception:  # older google-genai without thinking_level
+                self._thinking_mode = "none"
         return types.GenerateContentConfig(**kw)
 
     def _complete(self, system: str, user: str, max_tokens: int) -> str:
@@ -206,8 +214,10 @@ class GeminiJudge(Judge):
                     sleep = float(next(g for g in m.groups() if g)) + 1 if m else delay
                 elif code in (500, 502, 503, 504) or "UNAVAILABLE" in msg or "timed out" in msg.lower():
                     sleep = delay
-                elif code == 400 and "thinking" in msg.lower() and getattr(self, "_thinking_ok", True):
-                    self._thinking_ok = False
+                elif (code == 400 or "INVALID_ARGUMENT" in msg) and self._thinking_mode != "none" and "flash" in self.model:
+                    nxt = {"budget0": "minimal", "minimal": "none"}[self._thinking_mode]
+                    print(f"[judge] {self.model} rejected thinking setting '{self._thinking_mode}'; trying '{nxt}'", flush=True)
+                    self._thinking_mode = nxt
                     continue
                 elif code == 404:
                     names = [m.name for m in self.client.models.list() if "gemini" in m.name]

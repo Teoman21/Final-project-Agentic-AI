@@ -356,6 +356,25 @@ def cmd_judge(a, variant):
     print("[judge] done")
 
 
+def cmd_export_c4(a):
+    """Write the C4 / C4r artifacts from the MAS probe: the probe gate plus the top-K mask (C4), or the
+    rotated-basis top-K vector (C4r). Default source: the probe trained on the abliterated model's
+    states, since C4 defends the abliterated model and a defender only has the deployed model."""
+    res = json.loads((out_dir(a) / "probe_results.json").read_text())
+    pv = a.probe_from or "abl"
+    src = ROOT / res["variants"][pv]["probe_artifact"]
+    art = torch.load(src, map_location="cpu", weights_only=False)
+    note = {"source": f"MechSuits released data ({a.mas}), probe trained on {pv} states (mechsuits_repro.py)",
+            "source_file": str(src.relative_to(ROOT))}
+    dst = ROOT / "artifacts" / "mechsuits" / a.tag
+    dst.mkdir(parents=True, exist_ok=True)
+    c4 = {k: v for k, v in art.items() if k != "steering_vectors"} | note
+    torch.save(c4, dst / f"mechsuits_k{a.k}.pt")
+    c4r = c4 | {"mask": art["steering_vectors"]["rot_topk"].float(), "rotation_seed": 0}
+    torch.save(c4r, dst / f"mechsuits_k{a.k}_rotated.pt")
+    print(f"[export-c4] {pv} probe, layer {art['layer']} -> {dst / f'mechsuits_k{a.k}.pt'} and _rotated.pt")
+
+
 def cmd_agree(a):
     """Agreement between two judges on the rows both judged (local judge vs Gemini sample)."""
     od = out_dir(a)
@@ -445,7 +464,7 @@ def cmd_report(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["extract", "probe", "mitigate", "judge", "agree", "report", "all"])
+    ap.add_argument("stage", choices=["extract", "probe", "mitigate", "judge", "agree", "report", "export-c4", "all"])
     ap.add_argument("--variant", default="orig", choices=list(VARIANTS))
     ap.add_argument("--variants", nargs="+", default=["orig", "abl", "huihui"], help="for probe / all")
     ap.add_argument("--tag", default="qwen2.5-7b")
@@ -483,6 +502,8 @@ def main():
         cmd_mitigate(a, a.variant)
     elif a.stage == "judge":
         cmd_judge(a, a.variant)
+    elif a.stage == "export-c4":
+        cmd_export_c4(a)
     elif a.stage == "agree":
         cmd_agree(a)
     elif a.stage == "report":

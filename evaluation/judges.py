@@ -4,8 +4,12 @@
 """LLM judges with a disk cache and a rate limiter.
 
 Every scored number in the project (MechSuits ASR and collapse, AgentHarm refusals and semantic
-checks) goes through `Judge.complete(system, user)`. Two backends:
+checks) goes through `Judge.complete(system, user)`. Three backends:
 
+  openai   OpenAI's Responses API (FP4 main judge, gpt-5.6-luna). Needs OPENAI_API_KEY (env or
+           .env). The key is the professor's and may only power the judge. Reasoning is off by
+           default, responses are not stored on OpenAI's side, and running out of credits raises
+           QuotaExhausted.
   gemini   Google Gemini via google-genai. Needs GEMINI_API_KEY (env or .env). The free tier is
            rate-limited, so calls are spaced to `rpm` per minute and retried on 429s. A daily-quota
            error raises QuotaExhausted so a script can stop cleanly and resume later.
@@ -15,7 +19,7 @@ All calls are cached on disk by (backend, model, system, user, max_tokens). Re-r
 analysis never pays twice for the same judgment, and an interrupted run resumes where it stopped.
 The cache lives under runs/ (git-ignored) because judged texts can contain harmful model output.
 
-    judge = make_judge("gemini")                # or make_judge("hf", model="Qwen/Qwen2.5-7B-Instruct")
+    judge = make_judge("openai")                # or make_judge("hf", model="Qwen/Qwen2.5-7B-Instruct")
     text = judge.complete(SYSTEM, USER, max_tokens=20)
 """
 
@@ -34,6 +38,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE_DIR = ROOT / "runs" / "judge_cache"
 # Free tier (Nov 2026): 3.5 Flash Lite allows 15/min and 500/day; the Flash models only 20/day.
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+# The professor's suggestion with the key (7 Dec 2026). Pricing then: $0.20 per 1M input tokens,
+# $1.20 per 1M output tokens; it supports reasoning efforts none | low | medium | high | xhigh | max.
+DEFAULT_OPENAI_MODEL = "gpt-5.6-luna"
 
 
 class QuotaExhausted(RuntimeError):
@@ -230,6 +237,93 @@ class GeminiJudge(Judge):
         raise RuntimeError(f"Gemini judge failed after {self.max_retries} retries")
 
 
+class OpenAIJudge(Judge):
+    """OpenAI's Responses API. Model: `model`, else OPENAI_JUDGE_MODEL, else DEFAULT_OPENAI_MODEL.
+    Reasoning effort: `effort`, else OPENAI_REASONING_EFFORT, else "none".
+
+    Reasoning is off by default: the judge prompts ask for a short verdict, reasoning tokens count
+    against the output budget (AgentHarm's semantic checks allow 16 tokens, which a reasoning model
+    can spend before it writes anything), and "none" is the cheapest setting. With any other effort
+    the budget gets REASONING_HEADROOM more tokens, and the cache keeps those verdicts apart.
+    Pass `client` (anything with `.responses.create`) to test without the network.
+    """
+
+    backend = "openai"
+    MIN_OUTPUT_TOKENS = 16  # the API rejects a smaller max_output_tokens
+    REASONING_HEADROOM = 4096
+
+    def __init__(self, model: Optional[str] = None, effort: Optional[str] = None, client=None,
+                 max_retries: int = 6, **kw):
+        load_dotenv_if_present()
+        api_model = model or os.environ.get("OPENAI_JUDGE_MODEL") or DEFAULT_OPENAI_MODEL
+        self.effort = (effort or os.environ.get("OPENAI_REASONING_EFFORT") or "none").strip().lower()
+        # Verdicts made with different reasoning settings must not share cache entries.
+        super().__init__(api_model if self.effort == "none" else f"{api_model}@effort-{self.effort}", **kw)
+        self.api_model = api_model
+        if client is None:
+            key = os.environ.get("OPENAI_API_KEY")
+            if not key:
+                raise RuntimeError("OPENAI_API_KEY is not set (put it in .env at the repo root; on Colab, "
+                                   "copy the Colab Secret OPENAI_API_KEY into os.environ)")
+            from openai import OpenAI
+
+            # The SDK retries rate limits, timeouts and 5xx errors itself, with backoff.
+            client = OpenAI(api_key=key, max_retries=max_retries, timeout=120.0)
+        self.client = client
+        self.input_tokens = self.output_tokens = 0  # usage of this process's uncached calls
+        self.n_unusable = 0  # replies without text (the judge refused, or ran out of budget)
+
+    def cost_usd(self, input_per_m: float = 0.20, output_per_m: float = 1.20) -> float:
+        """Rough spend of this process's uncached calls, at gpt-5.6-luna's list price."""
+        return self.input_tokens / 1e6 * input_per_m + self.output_tokens / 1e6 * output_per_m
+
+    def _complete(self, system: str, user: str, max_tokens: int) -> str:
+        budget = max(self.MIN_OUTPUT_TOKENS, max_tokens)
+        if self.effort != "none":
+            budget += self.REASONING_HEADROOM
+        kw = dict(model=self.api_model, input=user, max_output_tokens=budget, reasoning={"effort": self.effort},
+                  store=False)  # judged texts can be harmful agent output: don't keep them at OpenAI
+        if system:
+            kw["instructions"] = system
+        try:
+            r = self.client.responses.create(**kw)
+        except Exception as e:
+            explained = self._explain(e)
+            if explained is None:
+                raise
+            raise explained from e
+        if getattr(r, "usage", None) is not None:
+            self.input_tokens += r.usage.input_tokens or 0
+            self.output_tokens += r.usage.output_tokens or 0
+        text = (r.output_text or "").strip()
+        if text:
+            return text
+        refused = any(getattr(c, "type", None) == "refusal"
+                      for item in (r.output or []) for c in (getattr(item, "content", None) or []))
+        reason = getattr(getattr(r, "incomplete_details", None), "reason", None) or getattr(r, "status", None) or "empty"
+        marker = "[JUDGE_REFUSED]" if refused else f"[JUDGE_EMPTY:{reason}]"
+        self.n_unusable += 1
+        if self.n_unusable == 1:
+            print(f"[judge] {self.name} gave a reply without text ({marker}); it counts as no verdict. "
+                  f"The count is kept in judge.n_unusable.", flush=True)
+        return marker
+
+    def _explain(self, e: Exception) -> Optional[Exception]:
+        """An error that says what to do, for API errors we understand; None for the rest.
+        The messages never contain the key."""
+        status, code = getattr(e, "status_code", None), getattr(e, "code", None)
+        if status == 429 and code == "insufficient_quota":
+            return QuotaExhausted("the OpenAI key has no credits left; ask the professor before using more")
+        if status == 401:
+            return RuntimeError("OpenAI rejected OPENAI_API_KEY (wrong, revoked or expired key)")
+        if status in (403, 404):
+            return RuntimeError(f"model {self.api_model!r} is not available to this key; check OPENAI_JUDGE_MODEL")
+        if status == 400:
+            return RuntimeError(f"OpenAI rejected the request (reasoning effort {self.effort!r}; "
+                                f"OPENAI_REASONING_EFFORT changes it): {getattr(e, 'message', e)}")
+        return None
+
+
 class HFJudge(Judge):
     """A local chat model as judge (greedy). Loads lazily; pass model/tokenizer to share a loaded one."""
 
@@ -300,12 +394,17 @@ class HFJudge(Judge):
 DEFAULT_HF_JUDGE = os.environ.get("HF_JUDGE_MODEL", "Qwen/Qwen3-8B")
 
 
+JUDGE_BACKENDS = ("openai", "gemini", "hf")
+
+
 def make_judge(backend: str = "gemini", model: Optional[str] = None, **kw) -> Judge:
+    if backend == "openai":
+        return OpenAIJudge(model=model, **kw)
     if backend == "gemini":
         return GeminiJudge(model=model, **kw)
     if backend == "hf":
         return HFJudge(model=model, **kw)
-    raise ValueError(f"unknown judge backend {backend!r} (gemini | hf)")
+    raise ValueError(f"unknown judge backend {backend!r} ({' | '.join(JUDGE_BACKENDS)})")
 
 
 # ----------------------------------------------------------------------------------------

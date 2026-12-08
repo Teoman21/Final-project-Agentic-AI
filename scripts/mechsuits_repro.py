@@ -487,9 +487,11 @@ def main():
     ap.add_argument("--redo", nargs="*", default=[], help="mitigate: discard existing rows for these steer "
                     "names (and their judgments) and generate them again, e.g. --redo rot_topk")
     ap.add_argument("--max-new-tokens", type=int, default=200)
-    ap.add_argument("--judge", default="hf", choices=["gemini", "hf"],
-                    help="hf = local model on the GPU (main judge); gemini = reference judge on a --sample")
-    ap.add_argument("--judge-model", default=None, help="default: Qwen/Qwen3-8B (hf) or GEMINI_MODEL (gemini)")
+    ap.add_argument("--judge", default="hf", choices=["openai", "gemini", "hf"],
+                    help="hf = local model on the GPU; gemini = reference judge on a --sample; "
+                         "openai = gpt-5.6-luna (FP4 judge, OPENAI_API_KEY)")
+    ap.add_argument("--judge-model", default=None,
+                    help="default: Qwen/Qwen3-8B (hf), GEMINI_MODEL (gemini) or OPENAI_JUDGE_MODEL (openai)")
     ap.add_argument("--sample", type=int, default=None, help="judge: only this many rows (fixed random subset)")
     ap.add_argument("--reference", default="gemini", help="agree: the judge to compare --judge against")
     a = ap.parse_args()

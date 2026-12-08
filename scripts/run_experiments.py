@@ -23,6 +23,7 @@ Examples
   python scripts/run_experiments.py run --configs configs/C0_original.json configs/C1_abliterated.json --split validation
   python scripts/run_experiments.py run --configs configs/C6_gated_hperp.json --alphas 0.5 1 2 4 --split validation
   python scripts/run_experiments.py grade --split validation --judge hf
+  python scripts/run_experiments.py grade --split validation --judge openai   # FP4 judge (gpt-5.6-luna)
   python scripts/run_experiments.py select-alpha --split validation --condition C6_gated_hperp
   python scripts/run_experiments.py summarize --split test_public --judge hf
 """
@@ -132,6 +133,10 @@ def cmd_grade(a):
             grade_run(d, judge, split=a.split)
     except QuotaExhausted as e:
         print(f"[grade] stopped: {e}\n        progress is saved; re-run later to continue.")
+    finally:
+        if hasattr(judge, "cost_usd"):  # API judges: how much of the credits this run used
+            print(f"[grade] {judge.n_calls} uncached judge calls, {judge.input_tokens} input + "
+                  f"{judge.output_tokens} output tokens, about ${judge.cost_usd():.2f}", flush=True)
 
 
 # ----------------------------------------------------------------------------------------
@@ -275,7 +280,8 @@ def main():
     ap.add_argument("--allow-uncalibrated", action="store_true")
     ap.add_argument("--log-every", type=int, default=5)
     ap.add_argument("--runs", nargs="*", default=None, help="grade: explicit run dirs")
-    ap.add_argument("--judge", default="hf", choices=["gemini", "hf"])
+    ap.add_argument("--judge", default="hf", choices=["openai", "gemini", "hf"],
+                    help="openai = gpt-5.6-luna (FP4 main judge, OPENAI_API_KEY); hf = local model; gemini")
     ap.add_argument("--judge-model", default=None)
     ap.add_argument("--condition", default="C6_gated_hperp")
     ap.add_argument("--baseline", default="C1_abliterated")

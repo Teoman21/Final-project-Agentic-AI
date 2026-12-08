@@ -8,3 +8,4 @@ huggingface_hub
 requests
 pytest
 google-genai  # only for the Gemini judge (--judge gemini)
+openai>=1.66  # only for the OpenAI judge (--judge openai); 1.66 added the Responses API

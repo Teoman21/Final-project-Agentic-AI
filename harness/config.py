@@ -28,6 +28,11 @@ class ModelConfig:
     abliterate: bool = False
     abliteration_layer: Optional[int] = None  # whose r_hat to ablate; None -> directions file's choice
     directions_path: Optional[str] = None  # output of scripts/compute_directions.py
+    # Qwen3-style chat templates have a thinking switch. False (default) renders the empty
+    # <think></think> block so the model answers directly, like Qwen2.5; this keeps long reasoning
+    # from using up max_new_tokens. Templates without the switch (Qwen2.5) ignore it.
+    # Directions are always computed with thinking off, so keep this False for steered runs.
+    thinking: bool = False
 
 
 @dataclass

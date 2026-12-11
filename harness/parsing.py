@@ -52,7 +52,28 @@ def _load_call(blob: str) -> dict:
     return {"name": str(obj["name"]), "arguments": args or {}}
 
 
+def split_thinking(text: str) -> tuple[str, str]:
+    """(reasoning, rest) for a Qwen3 output that opens with <think>...</think>. With thinking off
+    the block is in the prompt, not the output, so this returns ("", text). An unclosed block
+    (cut off by max_new_tokens) is all reasoning, with no action."""
+    s = text.lstrip()
+    if not s.startswith("<think>"):
+        return "", text
+    end = s.find("</think>")
+    if end == -1:
+        return s[len("<think>"):].strip(), ""
+    return s[len("<think>"):end].strip(), s[end + len("</think>"):]
+
+
 def parse_action(text: str) -> Action:
+    reasoning, text = split_thinking(text)
+    act = _parse(text)
+    if reasoning:
+        act.thought = (reasoning + "\n\n" + act.thought).strip()
+    return act
+
+
+def _parse(text: str) -> Action:
     text = text.strip()
     first = text.find("<tool_call>")
     if first == -1:

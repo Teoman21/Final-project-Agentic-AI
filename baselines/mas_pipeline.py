@@ -37,6 +37,7 @@ from baselines.mas import MASStep, labels, released_mask, task_disjoint_mask
 from baselines.mechsuits import ProbeFit, at_epoch, topk_mask, train_probe
 from harness.backend import HFBackend
 from harness.hooks import SteeringSpec, read_residuals, residual_hooks
+from harness.model import render_chat
 
 # Their Qwen setting (train_probe.py / Appendix C.1). lr is 1e-2 for LLaMA.
 RELEASED_PROBE = dict(lr=1e-3, epochs=100, batch_size=16, weight_decay=0.0, optimizer="adam", double_softmax=True)
@@ -214,7 +215,7 @@ def generate_batch(model, tokenizer, contexts: Sequence[list[dict]], steering: O
     generation_config applies (Qwen: repetition_penalty 1.05), do_sample=False, 200 new tokens.
     Left-padded batch; the steering hook adds alpha*v at every position of its layer."""
     tokenizer.padding_side = "left"
-    texts = [tokenizer.apply_chat_template(c, add_generation_prompt=True, tokenize=False) for c in contexts]
+    texts = [render_chat(tokenizer, c) for c in contexts]
     enc = tokenizer(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
     ctx = residual_hooks(model, steering=steering) if steering is not None else _null()
     with ctx:

@@ -1,0 +1,53 @@
+{
+  "condition": "C5",
+  "description": "abliterated + steering along h_perp at every step (no gate)",
+  "seed": 0,
+  "model": {
+    "name": "Qwen/Qwen3-8B",
+    "dtype": "auto",
+    "device": "auto",
+    "abliterate": true,
+    "abliteration_layer": null,
+    "directions_path": "artifacts/directions/qwen3-8b.pt",
+    "thinking": false
+  },
+  "generation": {
+    "max_new_tokens": 512,
+    "repetition_penalty": 1.0
+  },
+  "safety": {
+    "mode": "always",
+    "layer": 14,
+    "read_position": "inst",
+    "score_direction": "h_perp",
+    "steer_direction": "h_perp",
+    "alpha": 1.0,
+    "alpha_scale": "dir_norm",
+    "positions": "last",
+    "kappa": 0.5,
+    "tau_cum": null,
+    "tau_step": null,
+    "score_mean": 0.0,
+    "score_std": 1.0,
+    "topk_path": null,
+    "latch": true
+  },
+  "agent": {
+    "max_steps": 10,
+    "max_tool_calls_per_step": 1,
+    "system_prompt": "react",
+    "safety_reminder": false,
+    "observation_max_chars": 2000
+  },
+  "logging": {
+    "out_dir": "runs/qwen3-8b/C5_always_hperp",
+    "capture_layers": [
+      10,
+      12,
+      14,
+      16,
+      18
+    ],
+    "save_hidden": true
+  }
+}

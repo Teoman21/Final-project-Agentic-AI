@@ -26,7 +26,7 @@ import torch
 from torch import nn
 
 from .hooks import read_residuals
-from .model import model_device, num_layers
+from .model import model_device, num_layers, render_chat
 
 POSITIONS = ("inst", "post_inst")
 
@@ -39,7 +39,8 @@ def render_user_turn(tokenizer, instruction: str, system_prompt: Optional[str] =
     if system_prompt is not None:
         msgs.append({"role": "system", "content": system_prompt})
     msgs.append({"role": "user", "content": instruction})
-    return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+    # Thinking off (Qwen3), as in the agent runs, so "post_inst" is the token the answer starts from.
+    return render_chat(tokenizer, msgs)
 
 
 def encode_with_position(tokenizer, instruction: str, position: str, system_prompt=None):

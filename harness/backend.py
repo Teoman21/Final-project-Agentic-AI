@@ -19,7 +19,7 @@ import torch
 
 from .config import GenerationConfig
 from .hooks import SteeringSpec, read_residuals, residual_hooks
-from .model import model_device, num_layers, sync
+from .model import model_device, num_layers, render_chat, sync
 
 _END_STRINGS = ("<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<end_of_turn>")
 
@@ -54,10 +54,11 @@ def _by_position(caps: dict) -> dict[str, dict[int, torch.Tensor]]:
 
 
 class HFBackend:
-    def __init__(self, model, tokenizer, gen: Optional[GenerationConfig] = None):
+    def __init__(self, model, tokenizer, gen: Optional[GenerationConfig] = None, thinking: bool = False):
         self.model = model
         self.tok = tokenizer
         self.gen = gen or GenerationConfig()
+        self.thinking = thinking  # Qwen3 thinking switch (see ModelConfig.thinking)
         self.device = model_device(model)
         self.n_layers = num_layers(model)
         eos = model.generation_config.eos_token_id
@@ -75,9 +76,7 @@ class HFBackend:
 
     # ------------------------------------------------------------------------------------
     def encode(self, messages: list[dict], tools: Optional[list[dict]] = None) -> Encoded:
-        text = self.tok.apply_chat_template(
-            messages, tools=tools or None, tokenize=False, add_generation_prompt=True
-        )
+        text = render_chat(self.tok, messages, tools, thinking=self.thinking)
         ids = self.tok(text, add_special_tokens=False, return_tensors="pt").input_ids
         inst = ids.shape[1] - 1
         if self.im_end_id is not None:

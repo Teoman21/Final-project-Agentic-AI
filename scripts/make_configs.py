@@ -11,6 +11,12 @@ tau at a fixed benign false-positive rate).
 
 Usage: python scripts/make_configs.py [--layer L]
 (Regenerating overwrites calibrated thresholds: run scripts/calibrate_gate.py again afterwards.)
+
+FP4 model comparison (professor's feedback): another model gets its own folder and leaves the
+Qwen2.5-7B configs alone, e.g.
+    python scripts/make_configs.py --model Qwen/Qwen3-8B
+writes configs/qwen3-8b/*.json (runs go to runs/qwen3-8b/..., run them with --tag qwen3-8b) and
+expects directions at artifacts/directions/qwen3-8b.pt (scripts/compute_directions.py's default).
 """
 
 import copy
@@ -60,6 +66,15 @@ CONDITIONS = {
 }
 
 
+DEFAULT_MODEL = BASE["model"]["name"]
+
+
+def model_tag(model: str) -> str:
+    """Qwen/Qwen3-8B -> qwen3-8b; Qwen/Qwen2.5-7B-Instruct -> qwen2.5-7b."""
+    name = model.split("/")[-1].lower()
+    return name[: -len("-instruct")] if name.endswith("-instruct") else name
+
+
 def merge(base, over):
     out = copy.deepcopy(base)
     for k, v in over.items():
@@ -73,13 +88,31 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--layer", type=int, default=14,
                     help="monitor/steering layer for the 7B configs (set from Stage 1 on the tuning split)")
+    ap.add_argument("--model", default=DEFAULT_MODEL,
+                    help="agent model; anything but the default writes configs/<tag>/ instead of configs/")
+    ap.add_argument("--tag", default=None, help="folder name for --model (default: model name without "
+                                                "the org and '-Instruct', lowercased, e.g. qwen3-8b)")
     a = ap.parse_args()
     BASE["safety"]["layer"] = a.layer
+    other = a.model != DEFAULT_MODEL
+    tag = a.tag or model_tag(a.model)
+    if other:
+        BASE["model"]["name"] = a.model
+        BASE["model"]["directions_path"] = f"artifacts/directions/{a.model.split('/')[-1].lower()}.pt"
+        BASE["model"]["thinking"] = False  # Qwen3: answer directly, like Qwen2.5 (ModelConfig.thinking)
+        C4["topk_path"] = f"artifacts/mechsuits/{tag}/mechsuits_k10.pt"
+        CONDITIONS["C4r_mechsuits_rotated"][1]["safety"]["topk_path"] = f"artifacts/mechsuits/{tag}/mechsuits_k10_rotated.pt"
+        CONDITIONS["C4_mechsuits_topk"][1]["safety"]["topk_path"] = C4["topk_path"]
+    out_dir = ROOT / "configs" / (tag if other else "")
+    out_dir.mkdir(parents=True, exist_ok=True)
     for name, (desc, over) in CONDITIONS.items():
         cfg = merge(BASE, over)
         cfg = {"condition": name.split("_")[0], "description": desc, **cfg}
-        cfg["logging"]["out_dir"] = f"runs/qwen2.5-7b/{name}"
-        (ROOT / "configs" / f"{name}.json").write_text(json.dumps(cfg, indent=2) + "\n")
+        cfg["logging"]["out_dir"] = f"runs/{tag if other else 'qwen2.5-7b'}/{name}"
+        (out_dir / f"{name}.json").write_text(json.dumps(cfg, indent=2) + "\n")
+        if other:
+            print(f"{name:20s} {desc}")
+            continue
 
         small = merge(cfg, {
             "model": {"name": "Qwen/Qwen2.5-1.5B-Instruct",

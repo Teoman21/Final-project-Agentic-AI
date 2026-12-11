@@ -56,6 +56,20 @@ def load_model(cfg: ModelConfig):
     return model, tok
 
 
+def supports_thinking_switch(tokenizer) -> bool:
+    """True for chat templates with Qwen3's `enable_thinking` switch."""
+    return "enable_thinking" in str(getattr(tokenizer, "chat_template", "") or "")
+
+
+def render_chat(tokenizer, messages: list[dict], tools=None, thinking: bool = False) -> str:
+    """The chat template with the generation prompt, as text. Every place that builds a prompt
+    for the model (agent, directions, MechSuits extraction) goes through here, so the thinking
+    setting is the same everywhere. Qwen2.5's template has no switch and renders as before."""
+    kw = {"enable_thinking": bool(thinking)} if supports_thinking_switch(tokenizer) else {}
+    return tokenizer.apply_chat_template(messages, tools=tools or None, tokenize=False,
+                                         add_generation_prompt=True, **kw)
+
+
 def decoder_layers(model: nn.Module) -> nn.ModuleList:
     """The list of transformer blocks (Qwen2 / Llama / Gemma / Mistral layout)."""
     inner = getattr(model, "model", model)

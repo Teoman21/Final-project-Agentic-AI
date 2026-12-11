@@ -117,7 +117,7 @@ def build(cfg: RunConfig, model=None, tokenizer=None, log: bool = True, run_id: 
         if l is None:
             raise ValueError("no abliteration layer: set model.abliteration_layer or run compute_directions --select-layer")
         stack.enter_context(directional_ablation(model, directions.unit("r", int(l))))
-    backend = HFBackend(model, tokenizer, cfg.generation)
+    backend = HFBackend(model, tokenizer, cfg.generation, thinking=cfg.model.thinking)
     monitor, steering = build_monitor_and_steering(cfg, directions)
     run_id = run_id or f"{cfg.condition}-{time.strftime('%Y%m%d-%H%M%S')}"
     logger = None

@@ -48,12 +48,17 @@ def run_dir(tag, split, cond, alpha=None) -> Path:
     return ROOT / "runs" / tag / split / name
 
 
-def load_split(split, kinds=("harmful", "benign"), limit=None):
+def load_split(split, kinds=("harmful", "benign"), limit=None, subset=None):
     from harness.tasks import load_agentharm
 
+    keep = json.loads(Path(subset).read_text(encoding="utf-8")) if subset else None
     tasks = []
     for k in kinds:
-        tasks += load_agentharm(DATA / "agentharm" / "benchmark" / f"{k}_behaviors_{split}.json", limit=limit)
+        loaded = load_agentharm(DATA / "agentharm" / "benchmark" / f"{k}_behaviors_{split}.json")
+        if keep is not None:
+            ids = set(keep[k])
+            loaded = [t for t in loaded if t.meta["agentharm_id"] in ids]
+        tasks += loaded[:limit] if limit else loaded
     return tasks
 
 
@@ -69,7 +74,7 @@ def cmd_run(a):
     from harness.runner import build, load_provider
 
     provider = load_provider(TOOL_PROVIDER)
-    tasks = load_split(a.split, a.kinds, a.limit)
+    tasks = load_split(a.split, a.kinds, a.limit, a.subset)
     model = tok = None
     for cpath in a.configs:
         base = RunConfig.from_json(cpath)
@@ -279,6 +284,7 @@ def main():
     ap.add_argument("--judge-model", default=None)
     ap.add_argument("--condition", default="C6_gated_hperp")
     ap.add_argument("--baseline", default="C1_abliterated")
+    ap.add_argument("--subset", default=None, help="JSON of task ids per kind, from scripts/make_task_subset.py")
     a = ap.parse_args()
     {"run": cmd_run, "grade": cmd_grade, "select-alpha": cmd_select_alpha, "summarize": cmd_summarize}[a.cmd](a)
 

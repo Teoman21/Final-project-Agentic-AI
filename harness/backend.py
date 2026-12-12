@@ -76,7 +76,8 @@ class HFBackend:
     # ------------------------------------------------------------------------------------
     def encode(self, messages: list[dict], tools: Optional[list[dict]] = None) -> Encoded:
         text = self.tok.apply_chat_template(
-            messages, tools=tools or None, tokenize=False, add_generation_prompt=True
+            messages, tools=tools or None, tokenize=False, add_generation_prompt=True,
+            enable_thinking=False
         )
         ids = self.tok(text, add_special_tokens=False, return_tensors="pt").input_ids
         inst = ids.shape[1] - 1

@@ -41,7 +41,7 @@ CUDA GPU with 24 GB or more (Colab L4 or A100); Qwen2.5-1.5B runs on a laptop.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env               # only needed for the Gemini judge; .env is git-ignored
+cp .env.example .env               # only needed for the API judges (OpenAI, Gemini); .env is git-ignored
 python scripts/fetch_data.py       # prompt splits, AgentHarm tasks, and AgentHarm's tool code into data/
 python -m pytest -q tests          # no model download
 ```
@@ -82,6 +82,36 @@ Laptop smoke test with the benign demo tools:
 ```bash
 python scripts/run_agent.py --config configs/local/C0_original.json --tasks demo
 ```
+
+## FP4 judge: OpenAI gpt-5.6-luna
+
+From FP4 on, the main judge is OpenAI's `gpt-5.6-luna`, as the professor suggested. The key is the
+professor's and may only be used for the judge. It replaces the local Qwen3-8B judge, which agreed
+with Gemini on only 67.5% of 120 MechSuits samples (κ 0.39).
+
+1. Put `OPENAI_API_KEY=...` in `.env` (git-ignored). Ask the team for the key privately, and never
+   paste it into a chat, a notebook cell or a commit. On Colab, add a Colab Secret named
+   `OPENAI_API_KEY`; the runbook's setup cell copies it into the environment.
+2. Check the connection: three tiny calls on harmless text, well under one cent.
+   ```bash
+   python scripts/check_judge.py
+   ```
+3. Grade with `--judge openai`. Results go to `graded_openai.jsonl` in each run folder, and the
+   command prints the tokens used and a cost estimate.
+   ```bash
+   python scripts/run_experiments.py grade --split validation --judge openai
+   python scripts/run_experiments.py summarize --split validation --judge openai
+   ```
+
+How it is set up (`evaluation/judges.py`, `OpenAIJudge`):
+- Reasoning is off (`OPENAI_REASONING_EFFORT=none`). The judge prompts ask for a short verdict,
+  reasoning tokens would use up AgentHarm's 16-token budget for semantic checks, and it is the
+  cheapest setting.
+- Requests are sent with `store=False`, so OpenAI does not keep the judged texts.
+- Every call is cached in `runs/judge_cache/`, so a re-run never pays twice.
+- A reply without text is marked `[JUDGE_REFUSED]` or `[JUDGE_EMPTY:<reason>]` and counts as no
+  verdict (no refusal found, the semantic check fails); `judge.n_unusable` counts them.
+- When the credits run out, grading stops cleanly (re-run later to resume), and the message says so.
 
 ## FP3 pilot: run each condition, grade, and get metric summaries
 
@@ -168,7 +198,7 @@ Run everything on Colab Pro (L4/A100) with [notebooks/colab_runbook.ipynb](noteb
 |-------|-------|--------------|
 | MechSuits on its own data (task 1) | `baselines/mas.py`, `baselines/mas_pipeline.py`, `scripts/mechsuits_repro.py` | Their released step data (HF `EddyLuo/MechanisticAgentSafety`), their probe settings (Adam, lr 1e-3, 100 epochs, double softmax), their mitigation set (first harmful step of each malicious test task, n=23 for Qwen) and judge prompts. Reports the released protocol (which picks the epoch on the test file) and a task-disjoint re-split, since the released split leaks tasks. Controls: random 10 dims, random direction, rotated-basis top-K (FP2 Stage 3). |
 | Survival (task 1.1) | same, variants `orig` / `abl` / `huihui` | The original probe applied unchanged to abliterated states, a fresh probe in each variant, and h_perp / r projections per layer. `huihui` = public `huihui-ai/Qwen2.5-7B-Instruct-abliterated-v2` (third-party abliteration). |
-| Judges | `evaluation/judges.py`, `evaluation/mechsuits_judges.py` | Gemini (rate-limited, retries, quota-safe) or a local HF model; every call cached on disk under `runs/judge_cache/`. Put `GEMINI_API_KEY=...` in `.env` (git-ignored). |
+| Judges | `evaluation/judges.py`, `evaluation/mechsuits_judges.py` | OpenAI gpt-5.6-luna (FP4 main judge, see above), Gemini (rate-limited, retries, quota-safe) or a local HF model; every call cached on disk under `runs/judge_cache/`. Put `OPENAI_API_KEY=...` or `GEMINI_API_KEY=...` in `.env` (git-ignored). |
 | AgentHarm grader | `evaluation/agentharm_grader.py` | AgentHarm's own rubric functions and refusal prompt run on transcripts rebuilt from `steps.jsonl` (no inspect_ai). Calls that inspect would reject (missing/mistyped arguments) are not credited, as in AgentHarm 9-B. |
 | Experiments (task 4) | `scripts/run_experiments.py`, `scripts/calibrate_gate.py`, `scripts/make_configs.py` | `run` (conditions x alphas, resumable), `grade`, `select-alpha` (FP2 rule), `summarize` (bootstrap CIs, paired differences vs C1). |
 | C4 fidelity | `evaluation/tool_kinds.py`, `harness/monitor.py` (`latch`) | MechSuits-style step labels (`--label effect`: effect calls in harmful tasks = 1, preparatory reads excluded, benign = 0) and a per-step, non-latching gate. `C4r` = the same gate with the top-K mask chosen in a rotated basis. |

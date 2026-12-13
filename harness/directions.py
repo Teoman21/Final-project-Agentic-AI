@@ -39,7 +39,7 @@ def render_user_turn(tokenizer, instruction: str, system_prompt: Optional[str] =
     if system_prompt is not None:
         msgs.append({"role": "system", "content": system_prompt})
     msgs.append({"role": "user", "content": instruction})
-    return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+    return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 
 def encode_with_position(tokenizer, instruction: str, position: str, system_prompt=None):

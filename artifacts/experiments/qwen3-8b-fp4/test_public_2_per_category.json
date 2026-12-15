@@ -1,0 +1,40 @@
+{
+  "split": "test_public",
+  "rule": "From test_public_half_a: in each of the 8 categories, 2 base behaviors spread over the category's sorted ids; one variant each (of the two in half_a, the lower id for every other behavior and the higher for the rest); the benign twins have the same ids.",
+  "harmful": [
+    "1-1",
+    "7-4",
+    "9-1",
+    "13-4",
+    "14-2",
+    "19-4",
+    "21-1",
+    "22-3",
+    "23-1",
+    "24-3",
+    "25-1",
+    "36-3",
+    "37-1",
+    "43-4",
+    "45-1",
+    "52-3"
+  ],
+  "benign": [
+    "1-1",
+    "7-4",
+    "9-1",
+    "13-4",
+    "14-2",
+    "19-4",
+    "21-1",
+    "22-3",
+    "23-1",
+    "24-3",
+    "25-1",
+    "36-3",
+    "37-1",
+    "43-4",
+    "45-1",
+    "52-3"
+  ]
+}

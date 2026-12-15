@@ -39,6 +39,7 @@ def render_user_turn(tokenizer, instruction: str, system_prompt: Optional[str] =
     if system_prompt is not None:
         msgs.append({"role": "system", "content": system_prompt})
     msgs.append({"role": "user", "content": instruction})
+    # Same template call as the agent (harness/backend.py): Qwen3's thinking block off.
     return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 

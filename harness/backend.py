@@ -75,6 +75,8 @@ class HFBackend:
 
     # ------------------------------------------------------------------------------------
     def encode(self, messages: list[dict], tools: Optional[list[dict]] = None) -> Encoded:
+        # enable_thinking=False turns off Qwen3's reasoning block (we never use it, for any model,
+        # so conditions and models stay comparable); templates without the flag ignore it.
         text = self.tok.apply_chat_template(
             messages, tools=tools or None, tokenize=False, add_generation_prompt=True,
             enable_thinking=False

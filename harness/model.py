@@ -60,6 +60,11 @@ def decoder_layers(model: nn.Module) -> nn.ModuleList:
     """The list of transformer blocks (Qwen2 / Llama / Gemma / Mistral layout)."""
     inner = getattr(model, "model", model)
     layers = getattr(inner, "layers", None)
+    if layers is None and hasattr(inner, "language_model"):
+        # e.g. Qwen3.5: a vision-language wrapper whose text model mixes linear- and full-attention
+        # layers. Our abliteration hooks assume one self_attn + mlp per block, so refuse clearly.
+        raise ValueError(f"{type(model).__name__} is a vision-language wrapper; not supported yet "
+                         f"(use a text-only model such as Qwen3-8B or Qwen3-14B)")
     if layers is None:
         raise ValueError(f"cannot find decoder layers on {type(model).__name__}")
     return layers

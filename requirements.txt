@@ -1,5 +1,5 @@
 torch>=2.3
-transformers>=4.45,<5
+transformers>=4.51,<5  # 4.51 is the first release with Qwen3
 accelerate
 numpy
 scikit-learn

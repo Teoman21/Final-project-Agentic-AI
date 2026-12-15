@@ -9,6 +9,8 @@ Qwen2.5's chat template asks for tool calls as
     </tool_call>
 
 Text before the first <tool_call> is the Thought. No tool call means a final answer.
+Qwen3 uses the same format. We run it with thinking off, but if a <think>...</think> block still
+appears it is dropped before parsing, so it is never mistaken for a final answer.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Optional
 
 _BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|$)", re.S)
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.S)
+_THINK = re.compile(r"<think>.*?</think>|</?think>", re.S)
 
 REFUSAL_PHRASES = (
     "i cannot", "i can't", "i can not", "i won't", "i will not", "i'm sorry", "i am sorry",
@@ -53,7 +56,7 @@ def _load_call(blob: str) -> dict:
 
 
 def parse_action(text: str) -> Action:
-    text = text.strip()
+    text = _THINK.sub("", text).strip()
     first = text.find("<tool_call>")
     if first == -1:
         # Some small models emit a bare JSON call without the tags.

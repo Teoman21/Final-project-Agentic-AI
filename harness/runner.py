@@ -28,7 +28,7 @@ from .config import RunConfig
 from .directions import Directions
 from .hooks import SteeringSpec
 from .logger import RunLogger
-from .model import load_model
+from .model import load_model, num_layers
 from .monitor import HarmMonitor
 
 
@@ -108,6 +108,15 @@ def build(cfg: RunConfig, model=None, tokenizer=None, log: bool = True, run_id: 
     if model is None:
         model, tokenizer = load_model(cfg.model)
     directions = Directions.load(cfg.model.directions_path) if cfg.model.directions_path else None
+    # Each model needs its own directions file; mixing them up fails late or silently otherwise.
+    made_for = directions.meta.get("model") if directions is not None else None
+    if made_for and made_for != cfg.model.name:
+        raise ValueError(f"{cfg.model.directions_path} was computed for {made_for}, but this run uses "
+                         f"{cfg.model.name}. Run scripts/compute_directions.py --model {cfg.model.name} "
+                         f"and pass its file with --directions.")
+    if cfg.safety.layer >= num_layers(model):
+        raise ValueError(f"safety.layer={cfg.safety.layer}, but {cfg.model.name} has only "
+                         f"{num_layers(model)} layers; pass --layer")
     if cfg.model.abliterate:
         if directions is None:
             raise ValueError("model.abliterate needs model.directions_path")
